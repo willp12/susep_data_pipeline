@@ -64,6 +64,13 @@ def test_run_publishes_and_emails(harness: dict[str, Any]) -> None:
     assert harness["options"].effort == "high"
 
 
+def test_system_prompt_carries_the_portfolio_events(harness: dict[str, Any]) -> None:
+    asyncio.run(m.run_agent())
+    prompt = harness["options"].system_prompt
+    assert "## Fusões e migrações de carteira" in prompt
+    assert "incorpora a XS2" in prompt
+
+
 def test_dry_run_only_writes_local_files(harness: dict[str, Any]) -> None:
     result = asyncio.run(m.run_agent(dry_run=True))
 

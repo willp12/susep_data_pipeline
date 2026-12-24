@@ -21,3 +21,58 @@ seeds:
         description: "CNSeg level-1 group."
       - name: grupo_2
         description: "CNSeg level-2 group."
+
+  - name: grupos_pro_forma
+    description: >
+      Which group holds each insurer's book today (pro forma). Hand-maintained:
+      one row per insurer that wrote premium since 2023, plus the predecessors
+      still needed for longer series. Ownership checked against SUSEP's
+      shareholder file (Ses_part_acion.csv) of 2026-09-21. To record a merger,
+      point the absorbed insurer to the new group here and add a row to
+      eventos_carteira.
+    columns:
+      - name: entity_code
+        description: "SUSEP insurer code (5 digits, leading zeros preserved)."
+        data_tests:
+          - unique
+          - not_null
+      - name: insurer
+        description: "Official name. Reading aid; dim_entidade only uses it when Ses_cias lacks the insurer."
+      - name: pro_forma_group
+        description: "Group or brand name shown in reports."
+        data_tests:
+          - not_null
+      - name: note
+        description: "Why the insurer is in this group, when it isn't obvious."
+
+  - name: eventos_carteira
+    description: >
+      Events that break the comparison between periods, with the evidence for
+      each. Hand-maintained; dim_evento_carteira adds the insurers' names.
+    columns:
+      - name: event_month
+        description: "Month from which the figures change (DATE, first day)."
+        data_tests:
+          - not_null
+      - name: event_type
+        description: "incorporacao | aquisicao | migracao_carteira | reclassificacao_ramo | anunciado."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [incorporacao, aquisicao, migracao_carteira, reclassificacao_ramo, anunciado]
+      - name: entity_code
+        description: "Insurer the book leaves or that is acquired. Empty when market-wide."
+      - name: counterparty_code
+        description: "Insurer that receives the book or acquires. Empty when there is none."
+      - name: branch_codes
+        description: "Lines of business affected, separated by ';'. Empty = all."
+      - name: in_pro_forma
+        description: "true when both sides share the same pro_forma_group, so the event is already neutralised."
+        data_tests:
+          - not_null
+      - name: description
+        description: "What happened, in Portuguese."
+      - name: evidence
+        description: "How we know."
+      - name: source_url
+        description: "Public source, when there is one."

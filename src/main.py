@@ -10,10 +10,11 @@ Orchestration is deliberately a flat `run()` function rather than a DAG
 library — we have five steps in a fixed linear order, and a DAG would just
 add a dependency without buying anything.
 
-Short-circuit: if `run_raw_ingest()` returns status='no_change', nothing
-downstream needs to run — the last successful load already represents the
-current SUSEP data, and re-running bronze/BQ/dbt on the same bytes would
-just churn.
+Short-circuit: if `run_raw_ingest()` returns status='no_change', bronze and
+the load don't run — the last successful load already represents the current
+SUSEP data. dbt still runs in that case when the dbt project changed since the
+last build, so a merged change to a model or a seed reaches the marts within a
+week instead of waiting for the next dump (see ``src/state/marts_build.py``).
 
 dbt is invoked via subprocess (not the programmatic Python API) because
 ``dbt-core``'s Python interface is not a stable public contract, whereas
@@ -36,6 +37,7 @@ from src.bronze.unzip_to_parquet import run_bronze_build
 from src.config import get_settings
 from src.ingestion.downloader import run_raw_ingest
 from src.loaders.bq_loader import run_bronze_load
+from src.state.marts_build import marts_are_current, stamp_marts
 
 log = structlog.get_logger(__name__)
 
@@ -77,14 +79,16 @@ def _run_dbt_build() -> None:
     result = subprocess.run(cmd, env=env, cwd=_REPO_ROOT, check=False)  # noqa: S603
     if result.returncode != 0:
         raise RuntimeError(f"dbt build failed with exit code {result.returncode}")
+    stamp_marts(_DBT_DIR)
     log.info("main.dbt.build.ok")
 
 
 def run() -> dict[str, str]:
     """Execute the full pipeline once. Returns {status, period}.
 
-    ``status`` is 'no_change' (nothing new on SUSEP — short-circuited) or
-    'ingested' (a new dump went through bronze → load → dbt build).
+    ``status`` is 'no_change' (nothing new on SUSEP; the marts are rebuilt only
+    if the dbt project changed) or 'ingested' (a new dump went through bronze →
+    load → dbt build).
     """
     _configure_logging()
     log.info("main.start")
@@ -94,7 +98,11 @@ def run() -> dict[str, str]:
     outcome = {"status": raw["status"], "period": raw.get("period", "")}
 
     if raw["status"] == "no_change":
-        log.info("main.short_circuit", reason="SUSEP zip unchanged since last ingest")
+        if marts_are_current(_DBT_DIR):
+            log.info("main.short_circuit", reason="SUSEP zip unchanged since last ingest")
+        else:
+            log.info("main.marts.rebuild", reason="dbt project changed since the last build")
+            _run_dbt_build()
         return outcome
 
     bronze = run_bronze_build(raw["gcs_uri"])

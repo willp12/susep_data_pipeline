@@ -203,6 +203,15 @@ nada é commitado no repo.
   `cnseg_segmento` / `cnseg_grupo_1` / `cnseg_grupo_2` (via `dim_cnseg`), um
   de-para curado mantido no seed `dbt/seeds/cnseg_ramos.csv` — corte de mercado
   paralelo ao da SUSEP. Atualize re-exportando a aba `De_Para_Ramos`.
+- **Grupos pro forma:** `pro_forma_group` diz quem tem a carteira de cada
+  seguradora hoje e aplica isso a todo o histórico, para uma fusão não virar
+  crescimento (o grupo econômico da SUSEP não acompanha todas as fusões, e um
+  quarto do prêmio fica nos dois grupos residuais dela). Vem de dois seeds
+  mantidos à mão: `dbt/seeds/grupos_pro_forma.csv` (seguradora → grupo) e
+  `dbt/seeds/eventos_carteira.csv` (o que mudou, quando e com que evidência,
+  exposto em `dim_evento_carteira`). Para registrar uma fusão, edite os dois; os
+  testes unitários conferem se eles concordam, e um aviso do `dbt` aponta
+  carteira que some sem evento.
 - **Prêmio emitido:** a coluna canônica `premio_emitido` = `premio_de_seguros`
   + `premio_emitido_cap` (seguros + capitalização). `premio_emitido2` é o campo
   cru da SUSEP, mantido só pra rastreabilidade.
@@ -335,7 +344,9 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
 - **`ingest.yml`** — `schedule` **semanal** (segundas) + `workflow_dispatch`.
   Autentica no GCP por **chave JSON** (`GCP_SA_KEY`, a SA de escrita
   `susep-ingest`), roda `python -m src.main`
-  (scrape → pré-check barato → ingere só se mudou → `dbt build`). Em período
+  (scrape → pré-check barato → ingere só se mudou → `dbt build`). Sem período
+  novo, o `dbt build` ainda roda se o projeto dbt mudou desde o último, então um
+  modelo ou seed mergeado chega aos marts em até uma semana. Em período
   novo: e-mail de aviso (pelo próprio pipeline) + dispara o `insights.yml`.
   Um ingest por vez (`concurrency`), pois escreve no GCS/BQ e reconstrói os
   marts.
@@ -374,12 +385,12 @@ susep-ses-pipeline/
 │   ├── bronze/                   # unzip → parquet
 │   ├── storage/                  # GCS object I/O (upload/download/parse gs://)
 │   ├── loaders/                  # GCS → BigQuery (load_table_from_uri)
-│   ├── state/                    # ingestion_log
+│   ├── state/                    # ingestion_log, versão dos marts
 │   ├── agent/                    # agente de insights (tools, glossário, histórico, prompt)
 │   └── chat/                     # chat analítico multi-turn (CLI + Streamlit)
 ├── dbt/
 │   ├── models/                   # staging (view) + marts (fct_seguros + dims)
-│   ├── seeds/                    # cnseg_ramos.csv (de-para de ramos CNSeg)
+│   ├── seeds/                    # de-para de ramos CNSeg, grupos pro forma, eventos de carteira
 │   └── macros/                   # br_to_numeric, generate_schema_name
 ├── reports/                      # scratch local do run (fonte de verdade = bucket GCS)
 ├── tests/                        # espelha src/ (pytest + fakes; sem rede/creds)

@@ -16,6 +16,10 @@
    entity_name, economic_group_name (e.g. 01225 → "INDEPENDENTE",
    99999 → "OUTROS GRUPOS").
 
+   `pro_forma_group` is the group that holds the insurer's book today, applied
+   to the whole history (see dim_entidade). It is the one to rank and compare
+   over time, and the only label that is never NULL.
+
    Materialised as a partitioned table (by competence month) so agent queries
    scan kilobytes, not the ~600 MB bronze snapshot.
 #}
@@ -87,7 +91,8 @@ select
     c.cnseg_grupo_1,
     c.cnseg_grupo_2,
     e.entity_name,
-    ge.economic_group_name
+    ge.economic_group_name,
+    coalesce(e.pro_forma_group, a.entity_code) as pro_forma_group
 from agg as a
 left join {{ ref('dim_ramo') }}            as r  on r.branch_code = a.branch_code
 left join {{ ref('dim_grupo_ramo') }}      as gr on gr.ramo_group_code = substr(a.branch_code, 1, 2)

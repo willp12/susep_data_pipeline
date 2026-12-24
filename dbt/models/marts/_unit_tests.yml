@@ -9,6 +9,9 @@ version: 2
 # - Fixture types come from introspecting the real relations: periodo_ref and
 #   _ingestion_date are DATE ('YYYY-MM-DD' strings), measures are NUMERIC,
 #   codes are STRING.
+# - Inputs that came with the pro forma groups (dim_entidade and the two seeds)
+#   use `format: sql`, which needs no introspection, so these tests also run
+#   against a warehouse that doesn't have the new column or tables yet.
 
 unit_tests:
   # ---------------------------------------------------------------- fct_seguros
@@ -32,7 +35,8 @@ unit_tests:
       - input: ref('dim_cnseg')
         rows: []
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
@@ -59,7 +63,8 @@ unit_tests:
       - input: ref('dim_cnseg')
         rows: []
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
@@ -87,7 +92,8 @@ unit_tests:
       - input: ref('dim_cnseg')
         rows: []
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
@@ -116,7 +122,8 @@ unit_tests:
       - input: ref('dim_cnseg')
         rows: []
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
@@ -145,21 +152,24 @@ unit_tests:
         rows:
           - {branch_code: "0114", cnseg_segmento: "Danos e Responsabilidades", cnseg_grupo_1: "Rural", cnseg_grupo_2: "Penhor Rural"}
       - input: ref('dim_entidade')
-        rows:
-          - {entity_code: "E1", entity_name: "Seguradora Exemplo"}
+        format: sql
+        rows: |
+          select 'E1' as entity_code, 'Seguradora Exemplo' as entity_name, 'Grupo Pro Forma' as pro_forma_group
       - input: ref('dim_grupo_economico')
         rows:
           - {economic_group_code: "G1", economic_group_name: "Grupo Exemplo"}
     expect:
       rows:
-        - {branch_code: "0114", ramo_group_code: "01", branch_name: "Penhor Rural", ramo_group_name: "Patrimonial", cnseg_segmento: "Danos e Responsabilidades", cnseg_grupo_1: "Rural", cnseg_grupo_2: "Penhor Rural", entity_name: "Seguradora Exemplo", economic_group_name: "Grupo Exemplo"}
+        - {branch_code: "0114", ramo_group_code: "01", branch_name: "Penhor Rural", ramo_group_name: "Patrimonial", cnseg_segmento: "Danos e Responsabilidades", cnseg_grupo_1: "Rural", cnseg_grupo_2: "Penhor Rural", entity_name: "Seguradora Exemplo", economic_group_name: "Grupo Exemplo", pro_forma_group: "Grupo Pro Forma"}
 
   - name: fct_unmatched_dim_codes_yield_null_names
     description: >
-      There are deliberately no coalesce fallbacks on the five left joins:
-      codes unknown to the dims come out with NULL names. Each dim is given a
-      real (non-matching) row, which is stronger than an empty fixture — the
-      joins execute and still miss.
+      There are deliberately no coalesce fallbacks for the names on the five
+      left joins: codes unknown to the dims come out with NULL names. The one
+      exception is pro_forma_group, which falls back to the insurer's code so
+      that no premium drops out of a ranking by group. Each dim is given a real
+      (non-matching) row, which is stronger than an empty fixture — the joins
+      execute and still miss.
     model: fct_seguros
     given:
       - input: ref('stg_ses_seguros')
@@ -175,14 +185,15 @@ unit_tests:
         rows:
           - {branch_code: "0114", cnseg_segmento: "Danos e Responsabilidades", cnseg_grupo_1: "Rural", cnseg_grupo_2: "Penhor Rural"}
       - input: ref('dim_entidade')
-        rows:
-          - {entity_code: "E1", entity_name: "Seguradora Exemplo"}
+        format: sql
+        rows: |
+          select 'E1' as entity_code, 'Seguradora Exemplo' as entity_name, 'Grupo Pro Forma' as pro_forma_group
       - input: ref('dim_grupo_economico')
         rows:
           - {economic_group_code: "G1", economic_group_name: "Grupo Exemplo"}
     expect:
       rows:
-        - {branch_code: "9999", ramo_group_code: "99", branch_name: null, ramo_group_name: null, cnseg_segmento: null, entity_name: null, economic_group_name: null}
+        - {branch_code: "9999", ramo_group_code: "99", branch_name: null, ramo_group_name: null, cnseg_segmento: null, entity_name: null, economic_group_name: null, pro_forma_group: "E9"}
 
   - name: fct_branch_code_not_lpadded_for_cnseg_join
     description: >
@@ -206,7 +217,8 @@ unit_tests:
         rows:
           - {branch_code: "0980", cnseg_segmento: "Danos e Responsabilidades"}
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
@@ -253,9 +265,9 @@ unit_tests:
 
   - name: dim_ramo_distinct_trimmed_codes
     description: >
-      Representative test of the distinct+trim idiom shared by dim_ramo,
-      dim_grupo_ramo and dim_entidade: whitespace variants collapse into one
-      row after trim, empty codes are filtered.
+      Representative test of the distinct+trim idiom shared by dim_ramo and
+      dim_grupo_ramo: whitespace variants collapse into one row after trim,
+      empty codes are filtered.
     model: dim_ramo
     given:
       - input: source('susep_ses_bronze', 'ses_ramos')
@@ -266,3 +278,89 @@ unit_tests:
     expect:
       rows:
         - {branch_code: "0114", branch_name: "Penhor Rural"}
+
+  - name: dim_entidade_pro_forma_group_precedence
+    description: >
+      pro_forma_group = hand-maintained map, else the insurer's most recent
+      economic group, else its own name when that group is one of SUSEP's two
+      residual buckets (or there is none). E1: the map wins over the economic
+      group. E2: not in the map, the 2025 group beats the 2023 one. E3 and E4:
+      INDEPENDENTE and OUTROS GRUPOS are never a group. E5: no group at all.
+    model: dim_entidade
+    given:
+      - input: source('susep_ses_bronze', 'ses_cias')
+        rows:
+          - {Coenti: " E1 ", Noenti: " XS2 VIDA E PREVIDÊNCIA S.A. "}
+          - {Coenti: "E2", Noenti: "Seguradora Dois"}
+          - {Coenti: "E3", Noenti: "Seguradora Três"}
+          - {Coenti: "E4", Noenti: "Seguradora Quatro"}
+          - {Coenti: "E5", Noenti: "Seguradora Cinco"}
+          - {Coenti: "", Noenti: "Filtrada"}
+      - input: ref('grupos_pro_forma')
+        format: sql
+        rows: |
+          select 'E1' as entity_code, 'nome no mapa' as insurer, 'Caixa' as pro_forma_group, '' as note
+      - input: source('susep_ses_bronze', 'ses_grupos_economicos')
+        rows:
+          - {coenti: "E1", cogrupo: "00001", nogrupo: "HOLDING XS", damesano: "202506"}
+          - {coenti: "E2", cogrupo: "00002", nogrupo: "GRUPO ANTIGO", damesano: "202301"}
+          - {coenti: " E2 ", cogrupo: "00003", nogrupo: "GRUPO ATUAL", damesano: "202506"}
+          - {coenti: "E3", cogrupo: "01225", nogrupo: "INDEPENDENTE", damesano: "202506"}
+          - {coenti: "E4", cogrupo: "99999", nogrupo: "OUTROS GRUPOS", damesano: "202506"}
+    expect:
+      rows:
+        - {entity_code: "E1", entity_name: "XS2 VIDA E PREVIDÊNCIA S.A.", pro_forma_group: "Caixa"}
+        - {entity_code: "E2", entity_name: "Seguradora Dois", pro_forma_group: "GRUPO ATUAL"}
+        - {entity_code: "E3", entity_name: "Seguradora Três", pro_forma_group: "Seguradora Três"}
+        - {entity_code: "E4", entity_name: "Seguradora Quatro", pro_forma_group: "Seguradora Quatro"}
+        - {entity_code: "E5", entity_name: "Seguradora Cinco", pro_forma_group: "Seguradora Cinco"}
+
+  - name: dim_entidade_one_row_per_code
+    description: >
+      The fact joins this model on entity_code, so a repeated code would
+      duplicate premium. Two spellings of the same insurer collapse into one
+      row, and an insurer that is in the map but not yet in ses_cias still gets
+      a row, named by the map.
+    model: dim_entidade
+    given:
+      - input: source('susep_ses_bronze', 'ses_cias')
+        rows:
+          - {Coenti: "E1", Noenti: "Seguradora Um"}
+          - {Coenti: "E1", Noenti: "Seguradora Um S.A."}
+      - input: ref('grupos_pro_forma')
+        format: sql
+        rows: |
+          select 'E9' as entity_code, 'Seguradora Nova' as insurer, 'Grupo Novo' as pro_forma_group, '' as note
+      - input: source('susep_ses_bronze', 'ses_grupos_economicos')
+        rows: []
+    expect:
+      rows:
+        - {entity_code: "E1", entity_name: "Seguradora Um S.A.", pro_forma_group: "Seguradora Um S.A."}
+        - {entity_code: "E9", entity_name: "Seguradora Nova", pro_forma_group: "Grupo Novo"}
+
+  - name: dim_evento_carteira_keeps_market_wide_events
+    description: >
+      Names and groups are looked up for both sides of the event. An event with
+      no insurer (a line of business that changed code for everyone) keeps its
+      row, with NULL names, and its blank codes come out as NULL.
+    model: dim_evento_carteira
+    given:
+      - input: ref('eventos_carteira')
+        format: sql
+        rows: |
+          select date '2024-09-01' as event_month, 'incorporacao' as event_type, 'E1' as entity_code,
+                 'E2' as counterparty_code, '0977;0993' as branch_codes, true as in_pro_forma,
+                 'E2 incorpora E1' as description, 'ata' as evidence, cast(null as string) as source_url
+          union all
+          select date '2025-01-01', 'reclassificacao_ramo', '', '', '1101;1111', false,
+                 'Troca de código', 'SUSEP', ''
+      - input: ref('dim_entidade')
+        format: sql
+        rows: |
+          select 'E1' as entity_code, 'Incorporada' as entity_name, 'Caixa' as pro_forma_group
+          union all
+          select 'E2', 'Incorporadora', 'Caixa'
+    expect:
+      rows:
+        - {event_month: "2024-09-01", entity_code: "E1", entity_name: "Incorporada", pro_forma_group: "Caixa", counterparty_code: "E2", counterparty_name: "Incorporadora", counterparty_group: "Caixa", in_pro_forma: true}
+        - {event_month: "2025-01-01", entity_code: null, entity_name: null, pro_forma_group: null, counterparty_code: null, counterparty_name: null, counterparty_group: null, in_pro_forma: false}

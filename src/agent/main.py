@@ -34,6 +34,7 @@ from src.agent.emailer import send_report
 from src.agent.glossary import build_glossary
 from src.agent.history import build_history_digest, next_mode
 from src.agent.options import build_agent_options
+from src.agent.proforma import render_portfolio_notes
 from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore, publish_run, queries_path, reserve_stem
 from src.agent.queries import render_queries_appendix, write_queries_appendix
@@ -91,6 +92,7 @@ def _build_system_prompt(store: ReportStore) -> str:
     return (
         f"{base}\n\n"
         f"## Glossário (dbt docs)\n\n{glossary}\n\n"
+        f"## Fusões e migrações de carteira\n\n{render_portfolio_notes()}\n\n"
         f"## Modo deste run (definido pelo pipeline)\n\n{_MODE_INSTRUCTIONS[mode]}\n\n"
         f"## Histórico de reports (o que já foi coberto)\n\n{history}\n"
     )

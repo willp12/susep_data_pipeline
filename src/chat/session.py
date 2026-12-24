@@ -32,6 +32,7 @@ from claude_agent_sdk import (
 from src.agent.glossary import build_glossary
 from src.agent.history import build_history_digest
 from src.agent.options import build_agent_options
+from src.agent.proforma import render_portfolio_notes
 from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore
 from src.agent.sdk_tools import build_bq_server
@@ -100,6 +101,7 @@ def build_chat_system_prompt(store: ReportStore) -> str:
     return (
         f"{base}\n\n"
         f"## Glossário (dbt docs)\n\n{glossary}\n\n"
+        f"## Fusões e migrações de carteira\n\n{render_portfolio_notes()}\n\n"
         f"## Histórico de reports (datas e temas já cobertos)\n\n{history}\n"
     )
 

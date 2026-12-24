@@ -28,6 +28,9 @@ def test_system_prompt_injects_history_and_glossary() -> None:
     # ...plus the manifest digest and a glossary section (fallback or real).
     assert "Crise em Marítimos Cascos" in prompt
     assert "## Glossário (dbt docs)" in prompt
+    # ...and the mergers, so an old report's mistake isn't repeated.
+    assert "## Fusões e migrações de carteira" in prompt
+    assert "incorpora a XS2" in prompt
 
 
 def test_events_from_assistant_message() -> None:

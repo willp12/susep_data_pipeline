@@ -86,9 +86,18 @@ models:
         description: "Insurer name, from dim_entidade."
       - name: economic_group_name
         description: >
-          Economic-group (conglomerate) name, from dim_grupo_economico. Note
-          01225 = 'INDEPENDENTE' (independent insurers) and 99999 = 'OUTROS
-          GRUPOS' — use this name, don't infer from the code.
+          Economic-group (conglomerate) name as SUSEP files it, from
+          dim_grupo_economico. 01225 = 'INDEPENDENTE' and 99999 = 'OUTROS
+          GRUPOS' are residual buckets with dozens of unrelated insurers, never
+          a competitor. It does not follow every merger: to rank or compare
+          groups over time use pro_forma_group.
+      - name: pro_forma_group
+        description: >
+          Group that holds the insurer's book today, applied to the whole
+          history (e.g. 'Caixa' = Caixa Vida e Previdência + XS2 + XS3 + Caixa
+          Seguradora). USE THIS to rank groups and to compare them over time, so
+          a merger is not read as growth. Never NULL. What it does not cover is
+          in dim_evento_carteira with in_pro_forma = false.
 
   - name: dim_ramo
     description: "Ramo (line of business) code → name. Static lookup."
@@ -107,12 +116,57 @@ models:
         description: "Group name, e.g. '01 - Patrimonial' (Ses_gruposramos)."
 
   - name: dim_entidade
-    description: "Insurer (entity) code → name. Static lookup."
+    description: "Insurer (entity) code → name and pro forma group. One row per insurer."
     columns:
       - name: entity_code
         description: "SUSEP insurer code. Joins fct_seguros.entity_code."
+        data_tests:
+          - unique
+          - not_null
       - name: entity_name
-        description: "Insurer name (Ses_cias)."
+        description: "Insurer name (Ses_cias, or the grupos_pro_forma seed when the lookup is behind)."
+      - name: pro_forma_group
+        description: >
+          Group that holds the insurer's book today: the grupos_pro_forma seed,
+          else SUSEP's most recent economic group (unless it is a residual
+          bucket), else the insurer's own name.
+
+  - name: dim_evento_carteira
+    description: >
+      Events that break the comparison between periods: mergers, acquisitions,
+      books that change hands, lines of business that change code. Check it
+      before explaining a jump or a drop of an insurer, a group or a line.
+    columns:
+      - name: event_month
+        description: "Month from which the figures change (DATE, first day)."
+      - name: event_type
+        description: >
+          incorporacao | aquisicao | migracao_carteira | reclassificacao_ramo |
+          anunciado (announced, not completed: no effect on the figures yet).
+      - name: entity_code
+        description: "Insurer the book leaves or that is acquired. NULL when the event is market-wide."
+      - name: entity_name
+        description: "Name of that insurer."
+      - name: pro_forma_group
+        description: "Its pro forma group."
+      - name: counterparty_code
+        description: "Insurer that receives the book or acquires. NULL when there is none."
+      - name: counterparty_name
+        description: "Name of the counterparty."
+      - name: counterparty_group
+        description: "Pro forma group of the counterparty."
+      - name: branch_codes
+        description: "Lines of business affected, separated by ';'. NULL = all."
+      - name: in_pro_forma
+        description: >
+          true = pro_forma_group already neutralises the event; false = the
+          reader still has to handle it (add the codes up, or caveat the claim).
+      - name: description
+        description: "What happened, in Portuguese."
+      - name: evidence
+        description: "How we know: SUSEP's own figures, a filing or the press."
+      - name: source_url
+        description: "Public source, when there is one."
 
   - name: dim_grupo_economico
     description: >

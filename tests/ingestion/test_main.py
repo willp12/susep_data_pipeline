@@ -8,6 +8,7 @@ ingest e-mail only on a new period.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,11 +19,30 @@ def test_run_short_circuits_on_no_change(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(
         m, "run_raw_ingest", lambda: {"status": "no_change", "period": "202602", "gcs_uri": ""}
     )
+    monkeypatch.setattr(m, "marts_are_current", lambda dbt_dir: True)
     # Downstream steps must NOT run on no_change.
     monkeypatch.setattr(m, "run_bronze_build", lambda uri: pytest.fail("bronze ran"))
+    monkeypatch.setattr(m, "_run_dbt_build", lambda: pytest.fail("dbt ran"))
 
     outcome = m.run()
     assert outcome == {"status": "no_change", "period": "202602"}
+
+
+def test_run_rebuilds_marts_when_dbt_changed_without_new_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A merged change to a model or a seed must not wait for the next dump.
+    calls: list[str] = []
+    monkeypatch.setattr(
+        m, "run_raw_ingest", lambda: {"status": "no_change", "period": "202602", "gcs_uri": ""}
+    )
+    monkeypatch.setattr(m, "marts_are_current", lambda dbt_dir: False)
+    monkeypatch.setattr(m, "run_bronze_build", lambda uri: pytest.fail("bronze ran"))
+    monkeypatch.setattr(m, "_run_dbt_build", lambda: calls.append("dbt"))
+
+    # Still 'no_change': no new period, so no e-mail and no extra report.
+    assert m.run() == {"status": "no_change", "period": "202602"}
+    assert calls == ["dbt"]
 
 
 def test_run_full_pipeline_on_ingested(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -41,6 +61,24 @@ def test_run_full_pipeline_on_ingested(monkeypatch: pytest.MonkeyPatch) -> None:
     outcome = m.run()
     assert outcome == {"status": "ingested", "period": "202603"}
     assert calls == ["bronze", "load", "dbt"]
+
+
+@pytest.mark.parametrize(("returncode", "stamped"), [(0, True), (1, False)])
+def test_marts_are_stamped_only_after_a_good_build(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, stamped: bool
+) -> None:
+    # A stamp on a failed build would hide the stale marts from the next run.
+    stamps: list[Path] = []
+    monkeypatch.setattr(
+        m.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=returncode)
+    )
+    monkeypatch.setattr(m, "stamp_marts", stamps.append)
+    if stamped:
+        m._run_dbt_build()
+    else:
+        with pytest.raises(RuntimeError, match="dbt build failed"):
+            m._run_dbt_build()
+    assert bool(stamps) is stamped
 
 
 def test_main_emits_github_output_and_notifies(

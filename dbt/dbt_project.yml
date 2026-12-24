@@ -40,3 +40,20 @@ seeds:
         segmento: string
         grupo_1: string
         grupo_2: string
+    grupos_pro_forma:
+      +column_types:
+        entity_code: string
+        insurer: string
+        pro_forma_group: string
+        note: string
+    eventos_carteira:
+      +column_types:
+        event_month: date
+        event_type: string
+        entity_code: string
+        counterparty_code: string
+        branch_codes: string
+        in_pro_forma: boolean
+        description: string
+        evidence: string
+        source_url: string

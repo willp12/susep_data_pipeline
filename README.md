@@ -210,6 +210,15 @@ nothing is committed to the repo.
   `dim_cnseg`), a curated crosswalk maintained in the seed
   `dbt/seeds/cnseg_ramos.csv` — a market cut parallel to SUSEP's. Update it by
   re-exporting the `De_Para_Ramos` sheet.
+- **Pro forma groups:** `pro_forma_group` says who holds each insurer's book
+  today and applies it to the whole history, so a merger isn't read as growth
+  (SUSEP's own economic group doesn't follow every merger, and a quarter of the
+  premium sits in its two residual buckets). It comes from two hand-maintained
+  seeds: `dbt/seeds/grupos_pro_forma.csv` (insurer → group) and
+  `dbt/seeds/eventos_carteira.csv` (what moved, when, and the evidence, exposed
+  as `dim_evento_carteira`). To record a merger, edit both; unit tests check
+  that they agree, and a `dbt` warning points out any book that vanishes
+  without an event.
 - **Written premium:** the canonical column `premio_emitido` =
   `premio_de_seguros` + `premio_emitido_cap` (insurance + capitalization).
   `premio_emitido2` is SUSEP's raw field, kept for traceability only.
@@ -346,7 +355,9 @@ key required:
 - **`ingest.yml`** — **weekly** `schedule` (Mondays) + `workflow_dispatch`.
   Authenticates to GCP with a **JSON key** (`GCP_SA_KEY`, the write SA
   `susep-ingest`), runs `python -m src.main`
-  (scrape → cheap pre-check → ingest only on change → `dbt build`). On a new
+  (scrape → cheap pre-check → ingest only on change → `dbt build`). With no new
+  period, `dbt build` still runs if the dbt project changed since the last one,
+  so a merged model or seed reaches the marts within a week. On a new
   period: a notice e-mail (sent by the pipeline itself) + triggers
   `insights.yml`. One ingest at a time (`concurrency`), since it writes to
   GCS/BQ and rebuilds the marts.
@@ -386,12 +397,12 @@ susep-ses-pipeline/
 │   ├── bronze/                   # unzip → parquet
 │   ├── storage/                  # GCS object I/O (upload/download/parse gs://)
 │   ├── loaders/                  # GCS → BigQuery (load_table_from_uri)
-│   ├── state/                    # ingestion_log
+│   ├── state/                    # ingestion_log, version of the marts
 │   ├── agent/                    # insights agent (tools, glossary, history, prompt)
 │   └── chat/                     # multi-turn analyst chat (CLI + Streamlit)
 ├── dbt/
 │   ├── models/                   # staging (view) + marts (fct_seguros + dims)
-│   ├── seeds/                    # cnseg_ramos.csv (CNSeg lines crosswalk)
+│   ├── seeds/                    # CNSeg lines crosswalk, pro forma groups, portfolio events
 │   └── macros/                   # br_to_numeric, generate_schema_name
 ├── reports/                      # local run scratch (source of truth = GCS bucket)
 ├── tests/                        # mirrors src/ (pytest + fakes; no network/creds)
