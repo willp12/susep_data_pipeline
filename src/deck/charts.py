@@ -8,9 +8,8 @@ only what carries the message gets a strong colour.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from functools import partial
 from itertools import product
 from typing import Any
 
@@ -47,6 +46,7 @@ _LABEL_SIZE = 12.0
 _LINE_H = 0.2  # one line of chart label
 _NAMES_H = 0.3  # category names under the plot
 _NAMES_MARGIN = 0.32  # and beside it, for horizontal bars
+_SMALLEST_NAME = 9.0  # points
 _LABELS_SERIES = "(posição dos rótulos)"
 
 
@@ -90,7 +90,9 @@ def draw_line(canvas: Canvas, spec: LineChart, box: Box, alt: str) -> None:
         text_width(line, _LABEL_SIZE, bold=True) for _, text in ends for line in text.split("\n")
     )
     plot_h = box.h - 0.1 - _NAMES_H
-    scale = _line_scale(spec, plot_h)
+    slot = (box.w - 0.5 - end_w) / len(spec.categories)  # about what the names leave
+    comments = _comments(spec, slot, plot_h)
+    scale = _line_scale(spec, comments, plot_h)
     ticks = [number(value, scale.decimals) + spec.fmt.suffix for value in scale.ticks]
     left = max(text_width(tick, theme.SMALL_SIZE) for tick in ticks) + 0.12
     # The last point sits half a slot inside the plot, and its label starts there.
@@ -98,14 +100,19 @@ def draw_line(canvas: Canvas, spec: LineChart, box: Box, alt: str) -> None:
     right = max(end_w + 0.2 - half_slot, 0.05)
     plot = Box(box.x + left, box.y + 0.1, box.w - left - right, plot_h)
 
+    every = _names_apart(spec.categories, plot.w)
     data = CategoryChartData(number_format="General")
     data.categories = spec.categories
     for series in spec.series:
         data.add_series(series.name, series.values)
+    if every > 1:
+        data.add_series(_LABELS_SERIES, [scale.low] * len(spec.categories))
     chart = add_chart(canvas, XL_CHART_TYPE.LINE_MARKERS, data, box, plot, alt=alt)
     style_values(chart, scale, spec.fmt)
     style_categories(chart)
-    _thin_names(chart, spec.categories, plot.w)
+    name_categories(chart)
+    if every > 1:
+        _name_some(chart, spec.categories, every, frame=box)
 
     centers = [
         plot.y + plot.h * (1 - scale.share(series.values[last] or 0.0))
@@ -115,7 +122,7 @@ def draw_line(canvas: Canvas, spec: LineChart, box: Box, alt: str) -> None:
     settled = spread(centers, heights, top=plot.y - 0.1, bottom=plot.bottom + 0.05)
     crowded = len(spec.categories) > 16
     colors = _colors(spec.series)
-    for index, (series, drawn) in enumerate(zip(spec.series, chart.plots[0].series, strict=True)):
+    for index, (series, drawn) in enumerate(zip(spec.series, chart.plots[0].series, strict=False)):
         color = colors[index]
         last, text = ends[index]
         drawn.smooth = False
@@ -124,15 +131,11 @@ def draw_line(canvas: Canvas, spec: LineChart, box: Box, alt: str) -> None:
         _mark(drawn.marker, None if crowded else color)
         if crowded:
             _mark(drawn.points[last].marker, color)
-        labels = {
-            spec.categories.index(callout.category): _callout_label(spec, callout_index)
-            for callout_index, callout in enumerate(spec.callouts)
-            if callout.series == series.name
-        }
+        labels = {c.index: c.label for c in comments if c.series is series}
         labels[last] = Label(
-            text, "r", size=_LABEL_SIZE, bold=True, shift=settled[index] - centers[index]
+            text, "r", size=_LABEL_SIZE, bold=True, down=settled[index] - centers[index]
         )
-        write_labels(drawn, labels, chart_height=box.h)
+        write_labels(drawn, labels, chart=box)
 
 
 def _line_end(spec: LineChart, series: Series) -> tuple[int, str]:
@@ -146,29 +149,77 @@ def _line_end(spec: LineChart, series: Series) -> tuple[int, str]:
     return last, one_line if fits else f"{series.name}\n{figure}"
 
 
-def _callout_label(spec: LineChart, index: int) -> Label:
-    callout = spec.callouts[index]
-    series = next(series for series in spec.series if series.name == callout.series)
-    value = series.values[spec.categories.index(callout.category)]
-    figure = "" if value is None else spec.fmt(value)
-    text = "\n".join(filter(None, (figure, callout.text)))
-    return Label(text, "b" if callout.below else "t")
+_COMMENT_GAP = 0.08  # between a point and the comment on it
 
 
-def _line_scale(spec: LineChart, plot_h: float) -> Scale:
-    """Nice limits, widened until the comments on the points fit inside the plot."""
-    values = [value for series in spec.series for value in series.values if value is not None]
-    scale = nice_scale(min(values), max(values), zero=spec.zero_based)
-    for index, callout in enumerate(spec.callouts):
+@dataclass(frozen=True)
+class _Comment:
+    """A comment on the side of its point where it reads better."""
+
+    series: Series
+    index: int
+    value: float
+    label: Label
+
+    @property
+    def height(self) -> float:
+        return _LINE_H * (self.label.text.count("\n") + 1)
+
+
+def _comments(spec: LineChart, slot: float, plot_h: float) -> list[_Comment]:
+    """Each comment goes above its point, or below if the lines cross it less there."""
+    scale = _plain_scale(spec)
+    comments = []
+    for callout in spec.callouts:
         series = next(series for series in spec.series if series.name == callout.series)
-        value = series.values[spec.categories.index(callout.category)]
+        index = spec.categories.index(callout.category)
+        value = series.values[index]
         if value is None:
             continue
-        needed = _LINE_H * (_callout_label(spec, index).text.count("\n") + 1) + 0.08
-        while not callout.below and (1 - scale.share(value)) * plot_h < needed:
-            scale = Scale(scale.low, scale.high + scale.step, scale.step)
-        while callout.below and scale.share(value) * plot_h < needed:
-            scale = Scale(scale.low - scale.step, scale.high, scale.step)
+        text = "\n".join(filter(None, (spec.fmt(value), callout.text)))
+        height = _LINE_H * (text.count("\n") + 1)
+        half = max(text_width(line, theme.CHART_SIZE) for line in text.split("\n")) / 2 / slot
+        point = plot_h * (1 - scale.share(value))
+        # Where the lines pass across the width of the text, in inches from the top.
+        passes = [
+            plot_h * (1 - scale.share(level))
+            for line, step in product(spec.series, range(-20, 21))
+            if (level := _level(line.values, index + half * step / 20)) is not None
+        ]
+        above, below = (
+            sum(top <= height_there <= top + height for height_there in passes)
+            for top in (point - _COMMENT_GAP - height, point + _COMMENT_GAP)
+        )
+        comments.append(_Comment(series, index, value, Label(text, "b" if below < above else "t")))
+    return comments
+
+
+def _level(values: Sequence[float | None], position: float) -> float | None:
+    """The value of a line between two of its points. None outside it, or in a gap."""
+    before = math.floor(position)
+    after = math.ceil(position)
+    if before < 0 or after >= len(values):
+        return None
+    start, end = values[before], values[after]
+    return None if start is None or end is None else start + (end - start) * (position - before)
+
+
+def _plain_scale(spec: LineChart) -> Scale:
+    values = [value for series in spec.series for value in series.values if value is not None]
+    return nice_scale(min(values), max(values), zero=spec.zero_based)
+
+
+def _line_scale(spec: LineChart, comments: Sequence[_Comment], plot_h: float) -> Scale:
+    """Nice limits, widened until the comments on the points fit inside the plot."""
+    scale = _plain_scale(spec)
+    for comment in comments:
+        needed = comment.height + _COMMENT_GAP
+        if comment.label.place == "b":
+            while scale.share(comment.value) * plot_h < needed:
+                scale = Scale(scale.low - scale.step, scale.high, scale.step)
+        else:
+            while (1 - scale.share(comment.value)) * plot_h < needed:
+                scale = Scale(scale.low, scale.high + scale.step, scale.step)
     return scale
 
 
@@ -184,15 +235,36 @@ def _mark(marker: Any, color: Color | None) -> None:
     fmt.line.color.theme_color = SLOT[Color.WHITE]
 
 
-def _thin_names(chart: Chart, names: Sequence[str], width: float) -> None:
-    """Skip period names that would collide, keeping the last one if possible."""
+def _names_size(
+    names: Sequence[str], slot: float, measure: Callable[[str, float], float]
+) -> float | None:
+    """The largest type in which every name fits under its column, if there is one."""
+    room = min(slot - 0.06, slot * 0.94)  # tighter than this, LibreOffice breaks the words
+    sizes = (theme.CHART_SIZE, 10.0, _SMALLEST_NAME)
+    return next((s for s in sizes if all(measure(name, s) <= room for name in names)), None)
+
+
+def _names_apart(names: Sequence[str], width: float) -> int:
+    """How many periods from one printed name to the next, so that they don't collide."""
     slot = width / len(names)
     needed = max(text_width(name, theme.CHART_SIZE) for name in names) + 0.08
-    every = math.ceil(needed / slot)
-    if every > 1:
-        options = range(every, 2 * every + 1)
-        every = next((k for k in options if (len(names) - 1) % k == 0), every)
-    name_categories(chart, every)
+    # Steps that fall on the same months, or quarters, every year.
+    return next((step for step in (1, 2, 4, 6, 12, 24) if step * slot >= needed), len(names))
+
+
+def _name_some(chart: Chart, names: Sequence[str], every: int, *, frame: Box) -> None:
+    """Name one period in ``every``, counting back from the last one.
+
+    LibreOffice ignores the axis setting for this and breaks every name into
+    pieces, so the names hang from an invisible line along the axis.
+    """
+    chart.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.NONE
+    holder = chart.plots[0].series[-1]
+    holder.smooth = False
+    holder.format.line.fill.background()
+    _mark(holder.marker, None)
+    labels = {index: Label(names[index], "b") for index in range(len(names) - 1, -1, -every)}
+    write_labels(holder, labels, chart=frame)
 
 
 # --- column and bar ---
@@ -216,6 +288,12 @@ class _Bars:
     def totals(self) -> list[float]:
         columns = zip(*(series.values for series in self.spec.series), strict=True)
         return [sum(value or 0.0 for value in column) for column in columns]
+
+    @property
+    def shares(self) -> bool:
+        """Whether every bar adds up to 100%, which makes printing the totals noise."""
+        whole = all(abs(total - 100) < 0.05 for total in self.totals)
+        return self.stacked and self.spec.fmt.suffix == "%" and whole
 
     @property
     def low(self) -> float:
@@ -256,12 +334,19 @@ class _Bars:
                 if name in self.spec.highlight:
                     paint_bar(drawn[0], point, self.colors[0])
 
-    def label(self, chart: Chart, totals: dict[int, Label], *, chart_height: float) -> None:
+    def label(self, chart: Chart, totals: dict[int, Label], *, frame: Box) -> None:
         series = chart.plots[0].series[len(self.spec.series) if self.stacked else 0]
-        write_labels(series, totals, chart_height=chart_height)
+        write_labels(series, {} if self.shares else totals, chart=frame)
 
     def label_segments(
-        self, chart: Chart, scale: Scale, *, length: float, across: float, vertical: bool
+        self,
+        chart: Chart,
+        scale: Scale,
+        *,
+        length: float,
+        across: float,
+        vertical: bool,
+        frame: Box,
     ) -> None:
         """Print the figure inside every segment that has room for it."""
         for index, series in enumerate(self.spec.series):
@@ -276,7 +361,7 @@ class _Bars:
                 room = (across, along) if vertical else (along, across)
                 if text_w <= room[0] and room[1] >= _LINE_H:
                     labels[point] = Label(text, "ctr", color=color)
-            write_labels(chart.plots[0].series[index], labels, chart_height=1.0)
+            write_labels(chart.plots[0].series[index], labels, chart=frame)
 
 
 def draw_columns(canvas: Canvas, spec: ColumnChart, box: Box, alt: str) -> None:
@@ -294,11 +379,19 @@ def draw_columns(canvas: Canvas, spec: ColumnChart, box: Box, alt: str) -> None:
     chart = add_chart(canvas, kind, bars.data(scale), frame, plot, alt=alt)
     prepare_bars(chart, slot=slot, thickness=thickness, stacked=bars.stacked)
     hide_values(chart, scale)
-    style_categories(chart)
-    _thin_names(chart, spec.categories, plot.w)
+    size = _names_size(spec.categories, slot, text_width)
+    if not size:
+        canvas.problem(
+            f"{len(spec.categories)} columns leave no room for their names; "
+            "use a line, fewer periods or horizontal bars"
+        )
+    style_categories(chart, size=size or _SMALLEST_NAME)
+    name_categories(chart)
     bars.paint(chart)
     if bars.stacked:
-        bars.label_segments(chart, scale, length=plot.h, across=thickness, vertical=True)
+        bars.label_segments(
+            chart, scale, length=plot.h, across=thickness, vertical=True, frame=frame
+        )
 
     texts = [spec.fmt(total) for total in bars.totals]
     place = "inBase" if bars.stacked else "outEnd"
@@ -306,7 +399,7 @@ def draw_columns(canvas: Canvas, spec: ColumnChart, box: Box, alt: str) -> None:
         index: Label(texts[index], place, bold=True)
         for index in _labels_that_fit(spec, bars.totals, texts, slot)
     }
-    bars.label(chart, labels, chart_height=frame.h)
+    bars.label(chart, labels, frame=frame)
 
 
 def _labels_that_fit(
@@ -360,12 +453,14 @@ def draw_bars(canvas: Canvas, spec: BarChart, box: Box, alt: str) -> float:
     chart.category_axis.reverse_order = True
     bars.paint(chart)
     if bars.stacked:
-        bars.label_segments(chart, scale, length=plot.w, across=thickness, vertical=False)
+        bars.label_segments(
+            chart, scale, length=plot.w, across=thickness, vertical=False, frame=frame
+        )
     place = "inBase" if bars.stacked else "outEnd"
     labels = {
         index: Label(text, place, size=_LABEL_SIZE, bold=True) for index, text in enumerate(texts)
     }
-    bars.label(chart, labels, chart_height=frame.h)
+    bars.label(chart, labels, frame=frame)
 
     if spec.side:
         side = Box(box.right - side_w, box.y, side_w, top - box.y)
@@ -406,16 +501,10 @@ def draw_waterfall(canvas: Canvas, spec: Waterfall, box: Box, alt: str) -> None:
     sunk = [high <= 0 and low < 0 for low, high in spans]  # hangs entirely below zero
 
     slot = box.w / len(names)
-    size = next(
-        (
-            size
-            for size in (theme.CHART_SIZE, 10.0, 9.0)
-            if all(widest_word(name, size) <= slot - 0.06 for name in names)
-        ),
-        9.0,
-    )
-    if any(widest_word(name, size) > slot - 0.06 for name in names):
+    size = _names_size(names, slot, widest_word)
+    if not size:
         canvas.problem(f"a step name is wider than its column ({slot:.1f} in); use shorter names")
+        size = _SMALLEST_NAME
     names = [_wrap(name, slot - 0.06, size) for name in names]
     name_lines = max(name.count("\n") + 1 for name in names)
     plot = Box(box.x, box.y, box.w, box.h - 0.12 - name_lines * size * 1.2 / 72)
@@ -431,8 +520,13 @@ def draw_waterfall(canvas: Canvas, spec: Waterfall, box: Box, alt: str) -> None:
     data = CategoryChartData(number_format="General")
     data.categories = names
     data.add_series("Base", [low if low >= 0 else min(high, 0.0) for low, high in spans])
-    data.add_series("Acima de zero", [max(high, 0.0) - max(low, 0.0) for low, high in spans])
-    data.add_series("Abaixo de zero", [min(low, 0.0) - min(high, 0.0) for low, high in spans])
+    # Blank instead of zero: LibreOffice draws a bar without height as a line.
+    data.add_series(
+        "Acima de zero", [max(high, 0.0) - max(low, 0.0) or None for low, high in spans]
+    )
+    data.add_series(
+        "Abaixo de zero", [min(low, 0.0) - min(high, 0.0) or None for low, high in spans]
+    )
     data.add_series(_LABELS_SERIES, [-holder if below else holder for below in sunk])
     chart = add_chart(canvas, XL_CHART_TYPE.COLUMN_STACKED, data, box, plot, alt=alt)
     prepare_bars(chart, slot=slot, thickness=min(slot * 0.68, 1.1), stacked=True)
@@ -449,7 +543,7 @@ def draw_waterfall(canvas: Canvas, spec: Waterfall, box: Box, alt: str) -> None:
         index: Label(spec.fmt(value), "inBase", size=_LABEL_SIZE, bold=True)
         for index, value in enumerate(values)
     }
-    write_labels(holders, labels, chart_height=box.h)
+    write_labels(holders, labels, chart=box)
 
 
 def _wrap(text: str, width: float, size: float) -> str:
@@ -468,24 +562,36 @@ def _wrap(text: str, width: float, size: float) -> str:
 
 # Both programs draw the largest bubble with a quarter of the plot's shorter side.
 _LARGEST_RADIUS = 0.125
+# Smaller bubbles, tried in turn when the names don't fit between full-size ones.
+_SHRINKS = (1.0, 0.8, 0.62, 0.5)
+_SCALE_SERIES = "(escala das bolhas)"
+_COVERED = 0.12  # share of a name that may cover something and still read well
 
 
 def draw_bubbles(canvas: Canvas, spec: BubbleChart, box: Box, alt: str) -> None:
     plot = Box(box.x + 0.5, box.y + 0.08, box.w - 0.6, box.h - 0.08 - _NAMES_H)
-    unit = _LARGEST_RADIUS * min(plot.w, plot.h) / math.sqrt(max(p.size for p in spec.points))
-    radii = [unit * math.sqrt(point.size) for point in spec.points]
-    x_scale = _bubble_scale([p.x for p in spec.points], radii, plot.w, spec.x_average)
-    y_scale = _bubble_scale([p.y for p in spec.points], radii, plot.h, spec.y_average)
+    layout, shrink = _arrange_bubbles(spec, plot)
+    if layout.clashes:
+        names = " and ".join(f'"{name}"' for name in layout.clashes[:3])
+        canvas.problem(
+            f"the bubbles are too close for their names, starting with {names}; "
+            "show fewer points, or use bars or a table"
+        )
 
     data = BubbleChartData(number_format="General")
+    if shrink < 1:
+        # Neither program shrinks bubbles on request, but both scale them by the
+        # largest one, so a larger one that nobody sees does it.
+        largest = max(point.size for point in spec.points) / shrink**2
+        data.add_series(_SCALE_SERIES).add_data_point(spec.x_average, spec.y_average, largest)
     for point in spec.points:
         data.add_series(point.name).add_data_point(point.x, point.y, point.size)
     chart = add_chart(canvas, XL_CHART_TYPE.BUBBLE, data, box, plot, alt=alt)
     chart.plots[0].bubble_scale = 100
     # Each axis crosses the other at the average, so the axes are the reference lines.
     for axis, scale, fmt, average in (
-        (chart.category_axis, x_scale, spec.x_fmt, spec.x_average),
-        (chart.value_axis, y_scale, spec.y_fmt, spec.y_average),
+        (chart.category_axis, layout.x, spec.x_fmt, spec.x_average),
+        (chart.value_axis, layout.y, spec.y_fmt, spec.y_average),
     ):
         set_range(axis, scale)
         axis.major_unit = scale.step
@@ -502,38 +608,27 @@ def draw_bubbles(canvas: Canvas, spec: BubbleChart, box: Box, alt: str) -> None:
         axis.format.line.color.theme_color = SLOT[Color.MUTED]
         axis.format.line.width = Pt(1)
         axis.format.line.dash_style = MSO_LINE.DASH
+    for place, text in layout.averages:
+        canvas.text(place, text, name="Média", size=theme.SMALL_SIZE, color=Color.MUTED)
 
-    circles = [
-        _Circle(
-            plot.x + plot.w * x_scale.share(point.x),
-            plot.y + plot.h * (1 - y_scale.share(point.y)),
-            radius,
-        )
-        for point, radius in zip(spec.points, radii, strict=True)
-    ]
-    line_x = plot.x + plot.w * x_scale.share(spec.x_average)
-    line_y = plot.y + plot.h * (1 - y_scale.share(spec.y_average))
-    taken = [
-        *_write_averages(canvas, spec, plot, circles, line_x, line_y),
-        Box(line_x - 0.02, plot.y, 0.04, plot.h),
-        Box(plot.x, line_y - 0.02, plot.w, 0.04),
-    ]
-    texts = [f"{point.name}\n{spec.size_fmt(point.size)}" for point in spec.points]
-    spots = _place_labels(texts, circles, plot, taken)
-    for index, (point, drawn) in enumerate(zip(spec.points, chart.plots[0].series, strict=True)):
+    drawn = list(chart.plots[0].series)
+    if shrink < 1:
+        paint(drawn.pop(0), None)
+    for point, series, spot in zip(spec.points, drawn, layout.spots, strict=True):
         color = point.color or Color.CONTEXT
-        paint(drawn, color)
-        drawn.invert_if_negative = False
-        drawn.format.line.color.theme_color = SLOT[Color.WHITE]
-        spot = spots[index]
+        paint(series, color)
+        series.invert_if_negative = False
+        series.format.line.color.theme_color = SLOT[Color.WHITE]
         label = Label(
-            texts[index],
+            spot.text,
             spot.place,
             bold=point.color is not None,
             color=text_on(color) if spot.place == "ctr" else Color.INK,
-            shift=spot.shift,
+            down=spot.down,
+            right=spot.right,
+            opaque=spot.place != "ctr" and any(_overlap(spot.box, ln) for ln in layout.lines),
         )
-        write_labels(drawn, {0: label}, chart_height=box.h)
+        write_labels(series, {0: label}, chart=box)
 
 
 @dataclass(frozen=True)
@@ -542,8 +637,76 @@ class _Circle:
     y: float
     r: float
 
-    def box(self) -> Box:
-        return Box(self.x - self.r, self.y - self.r, 2 * self.r, 2 * self.r)
+    def gap(self, box: Box) -> float:
+        """Distance from the edge of the circle to ``box``; negative when they overlap."""
+        across = self.x - min(max(self.x, box.x), box.right)
+        down = self.y - min(max(self.y, box.y), box.bottom)
+        return math.hypot(across, down) - self.r
+
+    def under(self, box: Box) -> float:
+        """Area of ``box`` over the circle; 0 when only the corners of its square touch."""
+        if self.gap(box) >= 0:
+            return 0.0
+        return _overlap(box, Box(self.x - self.r, self.y - self.r, 2 * self.r, 2 * self.r))
+
+
+@dataclass(frozen=True)
+class _Spot:
+    """A candidate for a label: the native position, plus a shift down and to the right."""
+
+    text: str
+    place: str
+    box: Box
+    down: float = 0.0
+    right: float = 0.0
+
+
+@dataclass(frozen=True)
+class _Bubbles:
+    """Where everything goes, and the names that still cover something."""
+
+    x: Scale
+    y: Scale
+    averages: list[tuple[Box, str]]
+    lines: list[Box]
+    spots: list[_Spot]
+    clashes: list[str]
+
+
+def _arrange_bubbles(spec: BubbleChart, plot: Box) -> tuple[_Bubbles, float]:
+    """The largest bubbles that leave room for the names, and how much they shrank."""
+    layouts = []
+    for sizes in (True, False):  # with the figure under each name, then without
+        for shrink in _SHRINKS:
+            layout = _place_bubbles(spec, plot, shrink, sizes=sizes)
+            if not layout.clashes:
+                return layout, shrink
+            layouts.append((layout, shrink))
+    return min(layouts, key=lambda item: len(item[0].clashes))
+
+
+def _place_bubbles(spec: BubbleChart, plot: Box, shrink: float, *, sizes: bool) -> _Bubbles:
+    points = spec.points
+    unit = shrink * _LARGEST_RADIUS * min(plot.w, plot.h) / math.sqrt(max(p.size for p in points))
+    radii = [unit * math.sqrt(point.size) for point in points]
+    x = _bubble_scale([p.x for p in points], radii, plot.w, spec.x_average)
+    y = _bubble_scale([p.y for p in points], radii, plot.h, spec.y_average)
+    circles = [
+        _Circle(plot.x + plot.w * x.share(p.x), plot.y + plot.h * (1 - y.share(p.y)), radius)
+        for p, radius in zip(points, radii, strict=True)
+    ]
+    line_x = plot.x + plot.w * x.share(spec.x_average)
+    line_y = plot.y + plot.h * (1 - y.share(spec.y_average))
+    averages = _name_averages(spec, plot, circles, line_x, line_y)
+    lines = [Box(line_x - 0.02, plot.y, 0.04, plot.h), Box(plot.x, line_y - 0.02, plot.w, 0.04)]
+    texts = [f"{p.name}\n{spec.size_fmt(p.size)}" if sizes or p.color else p.name for p in points]
+    spots, covered = _place_labels(texts, circles, plot, [box for box, _ in averages], lines)
+    clashes = [
+        point.name
+        for point, spot, area in zip(points, spots, covered, strict=True)
+        if area > _COVERED * spot.box.w * spot.box.h
+    ]
+    return _Bubbles(x, y, averages, lines, spots, clashes)
 
 
 def _bubble_scale(
@@ -563,17 +726,11 @@ def _bubble_scale(
     return scale
 
 
-def _write_averages(
-    canvas: Canvas,
-    spec: BubbleChart,
-    plot: Box,
-    circles: Sequence[_Circle],
-    line_x: float,
-    line_y: float,
-) -> list[Box]:
-    """Name the two reference lines, at whichever end is freer. Returns the space taken."""
-    bubbles = [circle.box() for circle in circles]
-    boxes = []
+def _name_averages(
+    spec: BubbleChart, plot: Box, circles: Sequence[_Circle], line_x: float, line_y: float
+) -> list[tuple[Box, str]]:
+    """Name the two reference lines, each at whichever end is freer."""
+    named = []
     for average, fmt, vertical in (
         (spec.y_average, spec.y_fmt, False),
         (spec.x_average, spec.x_fmt, True),
@@ -585,65 +742,91 @@ def _write_averages(
             if vertical
             else (Box(x, line_y - 0.21, width, 0.19) for x in (plot.x + 0.05, plot.right - width))
         )
-        best = min(ends, key=lambda end: sum(_overlap(end, bubble) for bubble in bubbles))
-        canvas.text(best, text, name="Média", size=theme.SMALL_SIZE, color=Color.MUTED)
-        boxes.append(best)
-    return boxes
-
-
-@dataclass(frozen=True)
-class _Spot:
-    """A candidate position for a label: the native placement plus a vertical shift."""
-
-    place: str
-    shift: float
-    box: Box
+        best = min(ends, key=lambda end: sum(circle.under(end) for circle in circles))
+        named.append((best, text))
+    return named
 
 
 def _place_labels(
-    texts: Sequence[str], circles: Sequence[_Circle], plot: Box, taken: Sequence[Box]
-) -> list[_Spot]:
-    """Find a spot for each label where it covers no bubble, line or other label.
+    texts: Sequence[str],
+    circles: Sequence[_Circle],
+    plot: Box,
+    taken: Sequence[Box],
+    lines: Sequence[Box],
+) -> tuple[list[_Spot], list[float]]:
+    """Find a spot for each label where it covers nothing and names the right bubble.
 
-    Every label starts at its own best spot. Then each one is reconsidered
-    given where the others are, until nobody moves.
+    The labels start together on one side. Then each one is reconsidered given
+    where the others are, until nobody moves. Labels can block each other that
+    way, so every side gets a try, and the best arrangement wins. Returns the
+    spots, and how much of each label still covers something.
     """
-    options = [_spots(text, circle) for text, circle in zip(texts, circles, strict=True)]
-    chosen: list[_Spot] = [spots[0] for spots in options]
 
-    def cost(index: int, spot: _Spot) -> float:
-        others = [i for i in range(len(texts)) if i != index]
+    def alone(index: int, spot: _Spot) -> float:
+        """What the label covers wherever the other labels are."""
+        area = spot.box.w * spot.box.h
+        others = [circle for i, circle in enumerate(circles) if i != index]
+        nearest = min((circle.gap(spot.box) for circle in others), default=math.inf)
         return (
-            0.02 * abs(spot.shift)
-            + 5 * (spot.box.w * spot.box.h - _overlap(spot.box, plot))
-            + 2 * sum(_overlap(spot.box, box) for box in taken)
-            + 2 * sum(_overlap(spot.box, circles[i].box()) for i in others)
-            + 3 * sum(_overlap(spot.box, chosen[i].box) for i in others)
+            area
+            - _overlap(spot.box, plot)
+            + sum(_overlap(spot.box, box) for box in taken)
+            + sum(circle.under(spot.box) for circle in others)
+            # Nearer to another bubble, it would name the wrong one: as bad as half covered.
+            + (area / 2 if nearest < circles[index].gap(spot.box) else 0.0)
         )
 
-    for _ in range(10):
-        before = list(chosen)
-        for index, spots in enumerate(options):
-            chosen[index] = min(spots, key=partial(cost, index))
-        if chosen == before:
-            break
-    return chosen
+    def untidy(spot: _Spot) -> float:
+        """Being near its bubble and off the reference lines breaks the ties."""
+        crossed = sum(_overlap(spot.box, line) for line in lines)
+        return 2 * crossed + 0.02 * (abs(spot.down) + abs(spot.right))
+
+    def under_others(index: int, spot: _Spot, chosen: Sequence[_Spot]) -> float:
+        return sum(_overlap(spot.box, other.box) for i, other in enumerate(chosen) if i != index)
+
+    options = [_spots(text, circle) for text, circle in zip(texts, circles, strict=True)]
+    covers = [{spot: alone(i, spot) for spot in spots} for i, spots in enumerate(options)]
+    costs = [{spot: area + untidy(spot) for spot, area in spots.items()} for spots in covers]
+
+    def settle(side: str) -> tuple[float, list[_Spot]]:
+        chosen = [next(spot for spot in spots if spot.place == side) for spots in options]
+        for _ in range(10):
+            before = list(chosen)
+            for index, spots in enumerate(options):
+                tried = [costs[index][s] + 1.5 * under_others(index, s, chosen) for s in spots]
+                chosen[index] = spots[tried.index(min(tried))]
+            if chosen == before:
+                break
+        total = sum(costs[i][s] + under_others(i, s, chosen) for i, s in enumerate(chosen))
+        return total, chosen
+
+    _, chosen = min((settle(side) for side in ("r", "l", "t", "b")), key=lambda tried: tried[0])
+    covered = [covers[i][spot] + under_others(i, spot, chosen) for i, spot in enumerate(chosen)]
+    return chosen, covered
 
 
 def _spots(text: str, circle: _Circle) -> list[_Spot]:
+    """Inside the bubble if it fits, then around it: sides, corners, above and below."""
     lines = text.split("\n")
     w = max(text_width(line, theme.CHART_SIZE, bold=True) for line in lines) + 0.06
     h = _LINE_H * len(lines)
     gap = circle.r + 0.05
-    middle = circle.y - h / 2
+    left, top = circle.x - w / 2, circle.y - h / 2
     spots = []
     if w <= 1.8 * circle.r and h <= 1.4 * circle.r:
-        spots.append(_Spot("ctr", 0.0, Box(circle.x - w / 2, middle, w, h)))
-    for shift in (0.0, -0.22, 0.22):
-        spots.append(_Spot("r", shift, Box(circle.x + gap, middle + shift, w, h)))
-        spots.append(_Spot("l", shift, Box(circle.x - gap - w, middle + shift, w, h)))
-    spots.append(_Spot("t", 0.0, Box(circle.x - w / 2, circle.y - gap - h, w, h)))
-    spots.append(_Spot("b", 0.0, Box(circle.x - w / 2, circle.y + gap, w, h)))
+        spots.append(_Spot(text, "ctr", Box(left, top, w, h)))
+    beside = {"r": circle.x + gap, "l": circle.x - gap - w}
+    for down in (0.0, -gap / 2, gap / 2):
+        for place, x in beside.items():
+            spots.append(_Spot(text, place, Box(x, top + down, w, h), down=down))
+    corner = gap * math.sqrt(0.5)
+    for down in (-corner - h / 2, corner + h / 2):
+        for place, right in (("r", corner - gap), ("l", gap - corner)):
+            box = Box(beside[place] + right, top + down, w, h)
+            spots.append(_Spot(text, place, box, down=down, right=right))
+    for right in (0.0, -w / 3, w / 3):
+        spots.append(_Spot(text, "t", Box(left + right, circle.y - gap - h, w, h), right=right))
+        spots.append(_Spot(text, "b", Box(left + right, circle.y + gap, w, h), right=right))
     return spots
 
 

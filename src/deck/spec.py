@@ -80,7 +80,6 @@ class Callout(Model):
     series: str
     category: str
     text: str = ""
-    below: bool = False
 
 
 class LineChart(_Categorical):

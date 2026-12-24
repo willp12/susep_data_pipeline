@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 from pptx.enum.text import MSO_ANCHOR
@@ -24,6 +25,7 @@ from src.deck.theme import Box, Color, text_on, xml_slot
 
 _PLAIN_TABLE = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"  # "No Style, No Grid"
 _CELL_PAD = 0.06
+_AFTER_FIGURES = 0.22  # keeps a text column off the figures at its left
 
 
 # --- tables ---
@@ -57,8 +59,8 @@ def _add_table(canvas: Canvas, box: Box, widths: Sequence[float], heights: Seque
     return table
 
 
-def _write_cell(cell: Any, text: Paragraph, style: _Style, *, first: bool = False) -> None:
-    cell.margin_left = emu(0 if first else _CELL_PAD)
+def _write_cell(cell: Any, text: Paragraph, style: _Style, *, pad: float = _CELL_PAD) -> None:
+    cell.margin_left = emu(pad)
     cell.margin_right = emu(_CELL_PAD)
     cell.margin_top = cell.margin_bottom = emu(0.03)
     cell.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -89,7 +91,11 @@ def draw_table(canvas: Canvas, spec: Table, box: Box) -> float:
     rows = [[_as_cell(cell) for cell in row] for row in spec.rows]
     header: list[Paragraph] = [[Run(column.title, bold=True)] for column in spec.columns]
 
-    inner = [width - (_CELL_PAD if i == 0 else 2 * _CELL_PAD) for i, width in enumerate(widths)]
+    after_figures = [
+        before.numeric and not column.numeric for before, column in pairwise(spec.columns)
+    ]
+    pads = [0.0, *(_AFTER_FIGURES if after else _CELL_PAD for after in after_figures)]
+    inner = [width - pad - _CELL_PAD for width, pad in zip(widths, pads, strict=True)]
 
     def needed(row: Sequence[Paragraph], size: float) -> float:
         cells = zip(row, inner, strict=True)
@@ -122,11 +128,11 @@ def draw_table(canvas: Canvas, spec: Table, box: Box) -> float:
     aligns: list[Align] = ["right" if column.numeric else "left" for column in spec.columns]
     for column, text in enumerate(header):
         style = _Style(size - 1, Color.MUTED, align=aligns[column], border=Color.TITLE)
-        _write_cell(table.cell(0, column), text, style, first=column == 0)
+        _write_cell(table.cell(0, column), text, style, pad=pads[column])
     for index, row in enumerate(rows, start=1):
         for column, (text, color) in enumerate(row):
             style = _Style(size, color, align=aligns[column])
-            _write_cell(table.cell(index, column), text, style, first=column == 0)
+            _write_cell(table.cell(index, column), text, style, pad=pads[column])
     return box.y + sum(heights)
 
 
@@ -160,11 +166,13 @@ def draw_heatmap(canvas: Canvas, spec: HeatMap, box: Box) -> float:
 
     for column, title in enumerate(["", *spec.columns, *extras]):
         style = _Style(11, Color.MUTED, bold=True, align="center", border=Color.TITLE)
-        _write_cell(table.cell(0, column), [Run(title)], style, first=column == 0)
+        _write_cell(
+            table.cell(0, column), [Run(title)], style, pad=0.0 if column == 0 else _CELL_PAD
+        )
     last = len(spec.columns)
     for index, row in enumerate(spec.rows, start=1):
         _write_cell(
-            table.cell(index, 0), [Run(row.name)], _Style(13, bold=True, border=None), first=True
+            table.cell(index, 0), [Run(row.name)], _Style(13, bold=True, border=None), pad=0.0
         )
         for column, value in enumerate(row.values, start=1):
             fill = heat(None if value is None else value - row.reference, spec)
@@ -245,15 +253,19 @@ def _draw_heat_scale(canvas: Canvas, spec: HeatMap, right: float, y: float) -> N
 
 _GAP = 0.045
 _HEAD_H = 0.6
+_SMALLEST_SHARE = 6  # % of a column; below this a part joins the rest
+
+
+def column_width(name: str) -> float:
+    """Width a Marimekko column needs to carry its name."""
+    return widest_word(name, theme.CHART_SIZE, bold=True) + 0.05 + _GAP
 
 
 def draw_marimekko(canvas: Canvas, spec: Marimekko, box: Box) -> None:
     """Width = size of each market; height = share of each player in it."""
     total = sum(column.total for column in spec.columns)
     widths = [max(box.w * column.total / total - _GAP, 0.05) for column in spec.columns]
-    needed = [
-        widest_word(column.name, theme.CHART_SIZE, bold=True) + 0.05 for column in spec.columns
-    ]
+    needed = [column_width(column.name) - _GAP for column in spec.columns]
     x = box.x
     for index, column in enumerate(spec.columns):
         head = Box(x, box.y, widths[index], _HEAD_H)
@@ -285,49 +297,58 @@ def draw_marimekko(canvas: Canvas, spec: Marimekko, box: Box) -> None:
 
 
 def _draw_mekko_column(canvas: Canvas, spec: Marimekko, column: MekkoColumn, box: Box) -> None:
+    """The leaders, each with its name, and the rest. A follower whose name doesn't fit
+    joins the rest; a column that can't name its leader says nothing."""
     first = Color.ALERT if column.highlight else Color.DEEP
-    fills = (first, Color.PRIMARY, Color.LIGHT)
-    named = [
-        (part.name, 100 * part.value / column.total, fill)
-        for part, fill in zip(column.parts[:3], fills, strict=False)
-        if 100 * part.value / column.total >= 6
-    ]
     size = 12.0 if box.w > 1.3 else 10.0
-    y = box.y
-    unnamed = []
-    for name, share, fill in named:
-        height = box.h * share / 100
-        area = Box(box.x, y, box.w, height - 0.035)
-        canvas.rect(area, fill, name=f"{column.name}: {name} {number(share)}%")
-        if not _name_part(canvas, area, name, share, size, text_on(fill)):
-            unnamed.append(name)
-        y += height
-    if unnamed:
+    y, rest = box.y, 100.0
+    for part, fill in zip(column.parts, (first, Color.PRIMARY, Color.LIGHT), strict=False):
+        share = 100 * part.value / column.total
+        area = Box(box.x, y, box.w, box.h * share / 100 - 0.035)
+        label = _part_label(area, part.name, share, size)
+        if share < _SMALLEST_SHARE or not label:
+            break
+        canvas.rect(area, fill, name=f"{column.name}: {part.name} {number(share)}%")
+        _write_label(canvas, area, label, text_on(fill))
+        y += box.h * share / 100
+        rest -= share
+    if column.parts and rest == 100:
         canvas.problem(
-            f'no room in column "{column.name}" for the names {", ".join(unnamed)}; '
-            "merge the column or shorten them"
+            f'no room in column "{column.name}" for the name {column.parts[0].name}; '
+            "merge the column or shorten the name"
         )
-    rest = 100 - sum(share for _, share, _ in named)
     if rest > 0.5:
         area = Box(box.x, y, box.w, box.bottom - y)
         canvas.rect(area, Color.PANEL, name=f"{column.name}: {spec.rest} {number(rest)}%")
-        if named:
-            _name_part(canvas, area, spec.rest, rest, size, Color.INK)
+        label = _part_label(area, spec.rest, rest, size)
+        if rest < 100 and label:
+            _write_label(canvas, area, label, Color.INK)
 
 
-def _name_part(
-    canvas: Canvas, area: Box, name: str, share: float, size: float, color: Color
-) -> bool:
-    """Write name and share inside a block, on one line or two. False if neither fits."""
+def _part_label(
+    area: Box, name: str, share: float, size: float
+) -> tuple[list[Paragraph], float] | None:
+    """Name and share on one line or two, a little smaller if needed. None if nothing fits."""
     figure = f"{number(share)}%"
-    inner = Box(area.x + 0.06, area.y, area.w - 0.08, area.h)
     options: tuple[list[Paragraph], ...] = (
         [[Run(f"{name} "), Run(figure, bold=True)]],
         [[Run(name)], [Run(figure, bold=True)]],
     )
-    for lines in options:
-        widest = max(sum(text_width(r.text, size, bold=True) for r in line) for line in lines)
-        if widest <= inner.w and text_height(lines, inner.w, size) <= inner.h + 0.03:
-            canvas.text(inner, lines, name="Rótulo", size=size, color=color, anchor="middle")
-            return True
-    return False
+    inner = _inside(area)
+    for smaller in (size, theme.SMALL_SIZE):
+        for lines in options:
+            widest = max(sum(text_width(r.text, smaller, bold=True) for r in ln) for ln in lines)
+            if widest <= inner.w and text_height(lines, inner.w, smaller) <= inner.h + 0.03:
+                return lines, smaller
+    return None
+
+
+def _write_label(
+    canvas: Canvas, area: Box, label: tuple[list[Paragraph], float], color: Color
+) -> None:
+    lines, size = label
+    canvas.text(_inside(area), lines, name="Rótulo", size=size, color=color, anchor="middle")
+
+
+def _inside(area: Box) -> Box:
+    return Box(area.x + 0.06, area.y, area.w - 0.08, area.h)

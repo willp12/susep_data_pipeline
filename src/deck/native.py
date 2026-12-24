@@ -165,11 +165,11 @@ def style_categories(chart: Chart, *, size: float = theme.CHART_SIZE, line: bool
     axis._element.find(qn("c:txPr")).find(qn("a:bodyPr")).set("rot", "0")
 
 
-def name_categories(chart: Chart, every: int = 1) -> None:
-    """Print one category name in ``every``; left alone, PowerPoint decides which to drop."""
+def name_categories(chart: Chart) -> None:
+    """Print every category name; left alone, PowerPoint decides which to drop."""
     axis = chart.category_axis._element
     skip = etree.Element(qn("c:tickLblSkip"))
-    skip.set("val", str(every))
+    skip.set("val", "1")
     axis.find(qn("c:noMultiLvlLbl")).addprevious(skip)
 
 
@@ -211,21 +211,24 @@ def set_range(axis: Any, scale: Scale) -> None:
 
 @dataclass(frozen=True)
 class Label:
-    """Text pinned to one point. ``place`` is the OOXML position; ``shift`` moves it down."""
+    """Text pinned to one point. ``place`` is the OOXML position, and ``down`` and
+    ``right`` move the text from there, in inches. ``opaque`` hides what is behind."""
 
     text: str
     place: str
     size: float = theme.CHART_SIZE
     bold: bool = False
     color: Color = Color.INK
-    shift: float = 0.0
+    down: float = 0.0
+    right: float = 0.0
+    opaque: bool = False
 
 
-def write_labels(series: Any, labels: Mapping[int, Label], *, chart_height: float) -> None:
-    """Label the given points, and only those."""
+def write_labels(series: Any, labels: Mapping[int, Label], *, chart: Box) -> None:
+    """Label the given points, and only those. ``chart`` is the frame of the chart."""
     root = etree.Element(qn("c:dLbls"))
     for index in sorted(labels):
-        root.append(_label_xml(index, labels[index], chart_height))
+        root.append(_label_xml(index, labels[index], chart))
     _shape_and_flags(root, show=False)
     extension = etree.SubElement(
         etree.SubElement(root, qn("c:extLst")),
@@ -245,15 +248,19 @@ def write_labels(series: Any, labels: Mapping[int, Label], *, chart_height: floa
     anchor.addprevious(root)
 
 
-def _label_xml(index: int, label: Label, chart_height: float) -> etree._Element:
+def _label_xml(index: int, label: Label, chart: Box) -> etree._Element:
     root = etree.Element(qn("c:dLbl"))
     etree.SubElement(root, qn("c:idx")).set("val", str(index))
-    if label.shift:
+    if label.down or label.right:
         manual = etree.SubElement(etree.SubElement(root, qn("c:layout")), qn("c:manualLayout"))
-        etree.SubElement(manual, qn("c:x")).set("val", "0")
-        etree.SubElement(manual, qn("c:y")).set("val", f"{label.shift / chart_height:.5f}")
+        etree.SubElement(manual, qn("c:x")).set("val", f"{label.right / chart.w:.5f}")
+        etree.SubElement(manual, qn("c:y")).set("val", f"{label.down / chart.h:.5f}")
     rich = etree.SubElement(etree.SubElement(root, qn("c:tx")), qn("c:rich"))
-    etree.SubElement(rich, qn("a:bodyPr")).set("wrap", "none")
+    frame = etree.SubElement(rich, qn("a:bodyPr"))
+    frame.set("wrap", "none")
+    # The margins PowerPoint gives its own labels; left out, they would be wider.
+    for side, margin in (("lIns", 38100), ("tIns", 19050), ("rIns", 38100), ("bIns", 19050)):
+        frame.set(side, str(margin))
     etree.SubElement(rich, qn("a:lstStyle"))
     # Lines beside a point start (or end) next to it instead of being centred.
     align = {"r": "l", "l": "r"}.get(label.place, "ctr")
@@ -268,13 +275,19 @@ def _label_xml(index: int, label: Label, chart_height: float) -> etree._Element:
         fill = etree.SubElement(style, qn("a:solidFill"))
         etree.SubElement(fill, qn("a:schemeClr")).set("val", xml_slot(label.color))
         etree.SubElement(run, qn("a:t")).text = line
-    _shape_and_flags(root, show=True, place=label.place)
+    _shape_and_flags(root, show=True, place=label.place, opaque=label.opaque)
     return root
 
 
-def _shape_and_flags(root: etree._Element, *, show: bool, place: str = "") -> None:
+def _shape_and_flags(
+    root: etree._Element, *, show: bool, place: str = "", opaque: bool = False
+) -> None:
     shape = etree.SubElement(root, qn("c:spPr"))
-    etree.SubElement(shape, qn("a:noFill"))
+    if opaque:
+        fill = etree.SubElement(shape, qn("a:solidFill"))
+        etree.SubElement(fill, qn("a:schemeClr")).set("val", xml_slot(Color.WHITE))
+    else:
+        etree.SubElement(shape, qn("a:noFill"))
     etree.SubElement(etree.SubElement(shape, qn("a:ln")), qn("a:noFill"))
     if place:
         etree.SubElement(root, qn("c:dLblPos")).set("val", place)
