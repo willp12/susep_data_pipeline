@@ -15,11 +15,20 @@ prompt we wrote and the MCP tools we registered.
 
 from __future__ import annotations
 
+import atexit
+import tempfile
 import warnings
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from claude_agent_sdk import CanUseToolShadowedWarning, ClaudeAgentOptions
+from claude_agent_sdk import (
+    CanUseToolShadowedWarning,
+    ClaudeAgentOptions,
+    HookCallback,
+    HookMatcher,
+)
+from claude_agent_sdk.types import SystemPromptFile
 
 from src.agent.providers import provider_env
 from src.agent.sdk_tools import ALLOWED_TOOLS, SERVER_NAME, tool_gate
@@ -41,6 +50,17 @@ UNATTENDED_ENV = {"FORCE_PROMPT_CACHING_5M": "1"}
 warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)
 
 
+def _in_a_file(prompt: str) -> SystemPromptFile:
+    """Hand the prompt over in a file: with the glossary and the history it no
+    longer fits in a command line on Windows, which stops at 32,767 characters."""
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", prefix="prompt-", suffix=".md", delete=False
+    ) as file:
+        file.write(prompt)
+    atexit.register(Path(file.name).unlink, missing_ok=True)
+    return {"type": "file", "path": file.name}
+
+
 def build_agent_options(
     settings: Settings,
     *,
@@ -49,8 +69,13 @@ def build_agent_options(
     max_turns: int,
     max_budget_usd: float,
     unattended: bool = False,
+    allowed_tools: Sequence[str] = ALLOWED_TOOLS,
+    before_stopping: HookCallback | None = None,
 ) -> ClaudeAgentOptions:
     """Isolated, read-only options for one agent session.
+
+    ``allowed_tools`` are the full names of the tools in ``server``.
+    ``before_stopping`` runs when the model ends its turn, and can send it back.
 
     ``unattended`` is for runs nobody is waiting on (the report): they use
     ``AGENT_EFFORT`` and the short prompt cache. The chat keeps the model's
@@ -63,17 +88,18 @@ def build_agent_options(
     return ClaudeAgentOptions(
         model=settings.agent_model,
         effort=settings.agent_effort if anthropic and unattended else None,
-        system_prompt=system_prompt,
+        system_prompt=_in_a_file(system_prompt),
         mcp_servers={SERVER_NAME: server},
         strict_mcp_config=True,
         tools=[],
         disallowed_tools=list(ALWAYS_ON_TOOLS),
-        allowed_tools=ALLOWED_TOOLS,
-        can_use_tool=tool_gate,
+        allowed_tools=list(allowed_tools),
+        can_use_tool=tool_gate(allowed_tools),
         permission_mode="default",
         max_turns=max_turns,
         max_budget_usd=max_budget_usd if anthropic else None,
         env={**provider_env(settings), **(UNATTENDED_ENV if unattended else {})},
         cwd=str(_REPO_ROOT),
         setting_sources=[],
+        hooks={"Stop": [HookMatcher(hooks=[before_stopping])]} if before_stopping else None,
     )

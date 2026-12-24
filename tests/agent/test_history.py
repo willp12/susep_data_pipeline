@@ -10,6 +10,8 @@ def test_next_mode_alternates_deterministically() -> None:
     # Last report was novo ângulo → flip to deep-dive, and vice-versa.
     assert next_mode({"reports": [{"stem": "2026-07-05", "mode": "novo ângulo"}]}) == "deep-dive"
     assert next_mode({"reports": [{"stem": "2026-07-05", "mode": "deep-dive"}]}) == "novo ângulo"
+    # A full deck is followed by a deep-dive into it.
+    assert next_mode({"reports": [{"stem": "2026-12-28", "mode": "panorama"}]}) == "deep-dive"
     # Old entries without a recorded mode bootstrap into a deep-dive.
     assert next_mode({"reports": [{"stem": "2026-07-05"}]}) == "deep-dive"
     # The LATEST stem decides — same-day reruns sort after the base stem.
@@ -59,6 +61,14 @@ def test_digest_lists_dates_and_titles_recent_first() -> None:
     assert "- 1. Auto loss ratio elevado" in out
     assert "- 2. Saúde melhora" in out
     assert "- 1. Concentração de mercado" in out
+
+
+def test_digest_lists_the_questions_left_open() -> None:
+    store = FakeStore()
+    entry = {"stem": "2026-12-28", "titles": ["Subiu"], "questions": ["Quanto é preço?"]}
+    store.save_manifest({"reports": [entry]})
+    digest = build_history_digest(store=store)
+    assert digest == "### 2026-12-28\n- Subiu\n- Em aberto: Quanto é preço?"
 
 
 def test_digest_includes_same_day_reruns() -> None:

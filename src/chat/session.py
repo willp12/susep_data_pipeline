@@ -37,6 +37,7 @@ from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore
 from src.agent.sdk_tools import build_bq_server
 from src.config import Settings, get_settings
+from src.story.corrections import render_corrections
 
 log = structlog.get_logger(__name__)
 
@@ -102,6 +103,7 @@ def build_chat_system_prompt(store: ReportStore) -> str:
         f"{base}\n\n"
         f"## Glossário (dbt docs)\n\n{glossary}\n\n"
         f"## Fusões e migrações de carteira\n\n{render_portfolio_notes()}\n\n"
+        f"## Correções de edições anteriores\n\n{render_corrections()}\n\n"
         f"## Histórico de reports (datas e temas já cobertos)\n\n{history}\n"
     )
 

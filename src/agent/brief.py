@@ -1,0 +1,73 @@
+"""The system prompt of one run: the fixed part, the edition, and what came before."""
+
+from __future__ import annotations
+
+from collections.abc import Collection
+from datetime import date
+from pathlib import Path
+
+from src.agent.glossary import build_glossary
+from src.agent.history import build_history_digest
+from src.agent.proforma import render_portfolio_notes
+from src.agent.publisher import ReportStore
+from src.story.corrections import Batch, render_corrections
+from src.story.edition import Edition
+from src.story.guide import GUIDE
+from src.story.results import month_name
+from src.story.slides import Coverage
+
+_PROMPTS = Path(__file__).resolve().parent / "prompts"
+
+_MODES = {
+    "panorama": "",
+    "deep-dive": (
+        "This run is a **deep-dive**. Pick a question that an earlier edition left open and call "
+        "`read_report` for that edition FIRST, for its exact numbers and SQL. Then go further "
+        "with NEW queries: a finer cut, the driver behind it, a longer series, who is affected."
+    ),
+    "novo ângulo": (
+        "This run takes a **new angle**: a question the history below hasn't touched yet."
+    ),
+}
+
+
+def build_system_prompt(
+    *,
+    edition: Edition,
+    mode: str,
+    coverage: Coverage,
+    today: date,
+    store: ReportStore,
+    pending: Collection[Batch] = (),
+) -> str:
+    """``pending`` are the corrections that go out on a page of this edition."""
+    least, most = edition.slides
+    facts = (
+        f"Today is {today:%d/%m/%Y}. The data goes up to {month_name(coverage.latest_month)}, "
+        f"loaded on {coverage.loaded_on:%d/%m/%Y}. This edition takes {least} to {most} slides."
+    )
+    page = " A page with them goes out in this edition; don't write one." if pending else ""
+    sections = {
+        "How to write a slide": GUIDE,
+        f"This edition: {edition.name}": "\n\n".join(
+            filter(None, (facts, _read(edition.name), _MODES[mode]))
+        ),
+        "Histórico de edições": (
+            "Titles of the latest editions and the questions they left open. Move the analysis "
+            "forward: a finding only comes back with a new month, a new cut or a cause.\n\n"
+            f"{build_history_digest(store=store)}"
+        ),
+        "Correções de edições anteriores": (
+            "These findings were published and are WRONG, even if a title above still shows them. "
+            f"Never build on them.{page}\n\n{render_corrections()}"
+        ),
+        "Fusões e migrações de carteira": render_portfolio_notes(),
+        "Glossário (dbt docs)": build_glossary(),
+    }
+    return "\n\n".join(
+        [_read("system"), *(f"## {name}\n\n{text}" for name, text in sections.items())]
+    )
+
+
+def _read(name: str) -> str:
+    return (_PROMPTS / f"{name}.md").read_text(encoding="utf-8").strip()

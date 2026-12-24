@@ -10,13 +10,14 @@ class FakeStore(ReportStore):
 
     def __init__(self) -> None:
         self.bucket_name = "fake-bucket"
-        self.objects: dict[str, str] = {}
+        self.objects: dict[str, str | bytes] = {}
 
     def exists(self, path: str) -> bool:
         return path in self.objects
 
     def download_text(self, path: str) -> str:
-        return self.objects[path]
+        stored = self.objects[path]
+        return stored if isinstance(stored, str) else stored.decode("utf-8")
 
-    def upload_text(self, path: str, text: str, content_type: str = "text/markdown") -> None:
-        self.objects[path] = text
+    def upload(self, path: str, content: bytes, content_type: str) -> None:
+        self.objects[path] = content

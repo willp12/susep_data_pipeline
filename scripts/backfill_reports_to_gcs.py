@@ -17,10 +17,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from src.agent.publisher import MANIFEST_PATH, ReportStore, extract_titles, report_path
+from src.agent.publisher import ARTIFACTS, MANIFEST_PATH, ReportStore, object_path
 
 _STEM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d+)?$")
 _FRONTMATTER_RE = re.compile(r"\A---\n(?P<fm>.*?)\n---\n", re.DOTALL)
+_TITLE_RE = re.compile(r"^###\s+(.+)$", re.MULTILINE)
 
 
 def _frontmatter_field(text: str, key: str) -> str | None:
@@ -54,16 +55,17 @@ def backfill(reports_dir: Path, store: ReportStore) -> int:
         entry: dict[str, Any] = {
             "stem": path.stem,
             "date": _frontmatter_field(text, "date") or path.stem[:10],
-            "report_path": report_path(path.stem),
+            "report_path": object_path("report_path", path.stem),
             "queries_path": None,
             "log_path": None,
-            "titles": extract_titles(text),
+            "titles": [title.strip() for title in _TITLE_RE.findall(text)],
             "model": _frontmatter_field(text, "model"),
             "cost_usd": float(cost_raw) if cost_raw else None,
             "queries_run": int(queries_raw) if queries_raw else None,
             "backfilled": True,
         }
-        store.upload_text(entry["report_path"], text)
+        content_type = ARTIFACTS["report_path"][2]
+        store.upload(entry["report_path"], text.encode("utf-8"), content_type)
         manifest.setdefault("reports", []).append(entry)
         added += 1
         print(f"uploaded {path.stem} -> gs://{store.bucket_name}/{entry['report_path']}")

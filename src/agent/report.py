@@ -1,89 +1,67 @@
-"""Render the agent's weekly report and keep a local scratch copy.
+"""Write the files of one edition: PowerPoint, PDF, text, data and SQL.
 
-The agent returns the report body wrapped in ===REPORT START===/===REPORT END===
-markers. We extract that and prepend a YAML frontmatter block with run metadata
-(model, cost, queries, snapshot date). The GCS bucket is the source of truth
-(see ``publisher``); the local copy under `reports/` only salvages the run if
-the upload fails.
+They land in `reports/` first. The GCS bucket is the source of truth (see
+``publisher``), and the local copies are what saves the run if the upload fails.
 """
 
 from __future__ import annotations
 
-import re
-from datetime import date
+import json
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_REPORTS_DIR = _REPO_ROOT / "reports"
+import structlog
 
-_MARKER_RE = re.compile(
-    r"===REPORT START===\s*(?P<body>.*?)\s*===REPORT END===",
-    re.DOTALL,
-)
+from src.agent.publisher import ARTIFACTS
+from src.deck.builder import build_deck
+from src.deck.render import RenderError, to_pdf
+from src.deck.spec import Deck
 
-
-def extract_body(agent_text: str) -> str:
-    """Pull the report body out of the marker block.
-
-    Falls back to the full text (stripped) if markers are absent, so a slightly
-    misbehaving model still yields a usable report.
-    """
-    match = _MARKER_RE.search(agent_text)
-    if match:
-        return match.group("body").strip()
-    return agent_text.strip()
+log = structlog.get_logger(__name__)
 
 
-def render_report(
-    *,
-    report_date: date,
-    model: str,
-    body: str,
-    queries_run: int,
-    cost_usd: float | None,
-    ingestion_date_covered: str | None,
-    queries_file: str | None = None,
-) -> str:
-    """Assemble frontmatter + body into the final markdown document.
-
-    ``queries_file`` is the report-relative path of the SQL appendix (e.g.
-    ``queries/2026-06-09.sql.md``) when the run produced one.
-    """
-    cost_str = f"{cost_usd:.4f}" if cost_usd is not None else "null"
-    covered = ingestion_date_covered or "null"
-    frontmatter = "\n".join(
-        [
-            "---",
-            f"date: {report_date.isoformat()}",
-            f"model: {model}",
-            f"ingestion_date_covered: {covered}",
-            f"queries_run: {queries_run}",
-            f"cost_usd: {cost_str}",
-            f"queries_file: {queries_file or 'null'}",
-            "generated_by: susep-insights-agent",
-            "---",
-            "",
-            f"# Insights SUSEP SES — {report_date.isoformat()}",
-            "",
-        ]
-    )
-    return f"{frontmatter}{body}\n"
+def render_report(stem: str, body: str, facts: Mapping[str, Any]) -> str:
+    """The text version of the edition, with what is known about the run on top."""
+    known = {"date": stem[:10], **facts, "generated_by": "susep-insights-agent"}
+    lines = [f"{key}: {'null' if value is None else value}" for key, value in known.items()]
+    return "\n".join(["---", *lines, "---", "", f"# Insights SUSEP SES — {stem}", "", body, ""])
 
 
-def write_local_copy(
-    text: str,
+def write_edition(
+    folder: Path,
     stem: str,
     *,
-    reports_dir: Path | None = None,
-) -> Path:
-    """Write the local scratch copy as `reports/<stem>.md`.
+    deck: Deck,
+    record: Mapping[str, Any],
+    report: str,
+    queries: str,
+    log_lines: list[str],
+) -> dict[str, Path]:
+    """Write everything to ``folder``. Returns the files by their manifest key."""
+    folder.mkdir(parents=True, exist_ok=True)
+    texts = {
+        "report_path": report,
+        "queries_path": queries,
+        "deck_path": json.dumps(record, ensure_ascii=False, indent=1),
+        "log_path": "".join(f"{line}\n" for line in log_lines),
+    }
+    files = {key: _local(folder, stem, key) for key in texts}
+    for key, text in texts.items():
+        files[key].write_text(text, encoding="utf-8", newline="\n")
 
-    The stem's non-clobbering uniqueness is decided against the GCS manifest
-    (``publisher.reserve_stem``) — the local fs is ephemeral in CI, so an
-    existing local file is stale scratch and may be overwritten.
-    """
-    target_dir = reports_dir or _REPORTS_DIR
-    target_dir.mkdir(parents=True, exist_ok=True)
-    path = target_dir / f"{stem}.md"
-    path.write_text(text, encoding="utf-8")
-    return path
+    pptx = _local(folder, stem, "pptx_path")
+    if problems := build_deck(deck, pptx):
+        # The agent's slides were measured one by one, so this is one of ours.
+        log.warning("agent.deck.overflow", problems=problems)
+    files["pptx_path"] = pptx
+    try:
+        files["pdf_path"] = to_pdf(pptx)
+    except RenderError as error:
+        # The PowerPoint is there: a missing PDF is no reason to lose the edition.
+        log.error("agent.deck.no_pdf", error=str(error))
+    return files
+
+
+def _local(folder: Path, stem: str, artifact: str) -> Path:
+    return folder / f"{stem}{ARTIFACTS[artifact][1]}"

@@ -43,8 +43,9 @@ class Settings(BaseModel):
     # Reasoning effort of the report run. Set explicitly because the default
     # changes from model to model ("medium" on Opus 5.6).
     agent_effort: Literal["low", "medium", "high", "xhigh", "max"] = Field(default="high")
-    agent_max_turns: int = Field(default=20)
-    agent_max_budget_usd: float = Field(default=0.75)
+    agent_max_turns: int = Field(default=80)
+    # For a full deck; a short edition gets its share of it (see story.edition).
+    agent_max_budget_usd: float = Field(default=1.5)
 
     # 'local' points the Agent SDK at LM Studio's Anthropic-compatible
     # /v1/messages endpoint instead of the Anthropic API (no key needed).
@@ -104,8 +105,8 @@ def get_settings() -> Settings:
         claude_code_oauth_token=os.getenv("CLAUDE_CODE_OAUTH_TOKEN", ""),
         agent_model=os.getenv("AGENT_MODEL", "sonnet"),
         agent_effort=os.getenv("AGENT_EFFORT") or "high",  # type: ignore[arg-type]
-        agent_max_turns=int(os.getenv("AGENT_MAX_TURNS", "20")),
-        agent_max_budget_usd=float(os.getenv("AGENT_MAX_BUDGET_USD", "0.75")),
+        agent_max_turns=int(os.getenv("AGENT_MAX_TURNS", "80")),
+        agent_max_budget_usd=float(os.getenv("AGENT_MAX_BUDGET_USD", "1.5")),
         agent_provider=os.getenv("AGENT_PROVIDER", "anthropic"),  # type: ignore[arg-type]
         lmstudio_base_url=os.getenv("LMSTUDIO_BASE_URL", "http://localhost:1234"),
         chat_max_turns=int(os.getenv("CHAT_MAX_TURNS", "30")),

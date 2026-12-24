@@ -18,10 +18,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # ca-certificates is explicit and kept: truststore uses the OS trust store to
 # reach the SUSEP site, and GCP/Anthropic/Brevo calls all ride on TLS.
+# LibreOffice turns the deck into a PDF; Liberation Sans and Caladea stand in for
+# Arial and Georgia with the same widths (same packages in insights.yml).
 # No Node here: the Agent SDK runs the native Claude Code CLI that ships inside
 # its wheel, so uv.lock is what pins the CLI version (same in insights.yml).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
+        libreoffice-impress fonts-liberation fonts-crosextra-caladea \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

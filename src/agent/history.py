@@ -2,8 +2,8 @@
 
 Published reports live in the GCS reports bucket (see ``publisher``), not in
 the repo. The always-injected digest is built from ``manifest.json`` alone
-(dates + insight titles — one small GET); the full text of any prior report is
-fetched on demand via the ``read_report`` tool.
+(dates, titles and open questions: one small GET); the full text of any prior
+report is fetched on demand via the ``read_report`` tool.
 
 Unlike the old repo-folder history, a published report is visible to the very
 next run — there is no PR-merge lag.
@@ -23,14 +23,13 @@ _NO_HISTORY = "(Nenhum report anterior — este é o primeiro. Faça um baseline
 
 
 def next_mode(manifest: dict[str, Any]) -> str:
-    """Deterministic 1:1 mode alternation: 'deep-dive' | 'novo ângulo'.
+    """Mode of a short edition, alternating 1:1: 'deep-dive' | 'novo ângulo'.
 
     The model, left to choose, picked "novo ângulo" in 12/12 observed runs and
     never exercised read_report — so the pipeline assigns the mode instead.
-    The last published report's mode (recorded in the manifest by
-    publisher.extract_mode) flips the next one; entries without a mode (old
-    reports) count as non-deep-dive, so the alternation bootstraps into a
-    deep-dive. An empty manifest means first report ever → broad baseline.
+    The last published edition's mode flips the next one. A full deck
+    ("panorama") counts as non-deep-dive, so the short edition that follows
+    deepens something from it.
     """
     entries = sorted(manifest.get("reports", []), key=lambda e: str(e["stem"]))
     if not entries:
@@ -46,7 +45,7 @@ def build_history_digest(
     # inflates the system prompt (~160 tokens/report per turn).
     max_reports: int = 10,
 ) -> str:
-    """Build a compact markdown digest of recent reports' insight titles."""
+    """Compact markdown digest of the latest reports: titles and open questions."""
     target_store = store or ReportStore()
     entries = target_store.load_manifest().get("reports", [])
     entries = sorted(entries, key=lambda e: str(e["stem"]), reverse=True)[:max_reports]
@@ -58,6 +57,7 @@ def build_history_digest(
             continue
         lines = [f"### {entry['stem']}"]
         lines.extend(f"- {title}" for title in titles)
+        lines.extend(f"- Em aberto: {question}" for question in entry.get("questions") or [])
         blocks.append("\n".join(lines))
 
     return "\n\n".join(blocks) if blocks else _NO_HISTORY

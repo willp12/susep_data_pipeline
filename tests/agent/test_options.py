@@ -1,11 +1,13 @@
+import asyncio
 from pathlib import Path
 
 import claude_agent_sdk
 import pytest
+from claude_agent_sdk import ToolPermissionContext
 from claude_agent_sdk._cli_version import __cli_version__
 
 from src.agent.options import build_agent_options
-from src.agent.sdk_tools import ALLOWED_TOOLS, SERVER_NAME, tool_gate
+from src.agent.sdk_tools import ALLOWED_TOOLS, SERVER_NAME
 from src.config import Settings
 
 
@@ -29,8 +31,29 @@ def test_session_sees_only_our_prompt_and_tools() -> None:
     assert options.strict_mcp_config is True
     assert set(options.mcp_servers) == {SERVER_NAME}
     assert options.allowed_tools == ALLOWED_TOOLS
-    assert options.can_use_tool is tool_gate
-    assert options.system_prompt == "sp"
+    assert options.hooks is None
+
+
+def test_a_long_prompt_goes_in_a_file() -> None:
+    prompt = "sinistralidade " * 5_000  # more than a Windows command line takes
+    given = _options(Settings(anthropic_api_key="k"), system_prompt=prompt).system_prompt
+    assert isinstance(given, dict)
+    assert given["type"] == "file"
+    assert Path(given["path"]).read_text(encoding="utf-8") == prompt
+
+
+def test_the_gate_follows_the_allowed_tools() -> None:
+    options = _options(Settings(anthropic_api_key="k"), allowed_tools=["mcp__bq__one"])
+    assert options.allowed_tools == ["mcp__bq__one"]
+    assert options.can_use_tool is not None
+
+    async def ask(name: str) -> str:
+        context = ToolPermissionContext()
+        return (await options.can_use_tool(name, {}, context)).behavior  # type: ignore[misc]
+
+    assert asyncio.run(ask("mcp__bq__one")) == "allow"
+    assert asyncio.run(ask("mcp__bq__run_sql")) == "deny"
+    assert asyncio.run(ask("Bash")) == "deny"
 
 
 def test_unattended_run_sets_effort_and_the_short_cache() -> None:

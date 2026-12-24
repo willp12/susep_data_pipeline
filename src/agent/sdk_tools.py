@@ -9,12 +9,15 @@ guardrails and serialisation already live (and are tested) underneath.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 
 from claude_agent_sdk import (
+    CanUseTool,
     PermissionResultAllow,
     PermissionResultDeny,
+    SdkMcpTool,
     ToolPermissionContext,
     create_sdk_mcp_server,
     tool,
@@ -39,6 +42,8 @@ class QueryLogEntry:
     row_count: int | None = None
     cache_hit: bool | None = None
     error: str | None = None
+    purpose: str = ""
+    rows: list[dict[str, Any]] = field(default_factory=list)
 
 
 # Run-scoped registry of every run_sql call. The agent process drives exactly
@@ -52,6 +57,30 @@ def get_query_log() -> list[QueryLogEntry]:
 
 def reset_query_log() -> None:
     _QUERY_LOG.clear()
+
+
+def run_logged(sql: str, purpose: str = "") -> dict[str, Any]:
+    """Run one query and record it, whether it works or not.
+
+    Raises with a message meant for the model.
+    """
+    entry = QueryLogEntry(len(_QUERY_LOG) + 1, sql, "error", purpose=purpose)
+    _QUERY_LOG.append(entry)
+    try:
+        result = run_sql(sql)
+    except (QueryTooExpensiveError, NonReadOnlyQueryError) as exc:
+        entry.status = "rejected"
+        entry.error = str(exc)
+        raise
+    except Exception as exc:
+        entry.error = f"run_sql failed: {exc}"
+        raise RuntimeError(entry.error) from exc
+    entry.status = "ok"
+    entry.rows = result["rows"]
+    entry.bytes_processed = result["bytes_processed"]
+    entry.row_count = result["row_count"]
+    entry.cache_hit = result["cache_hit"]
+    return {"query_no": entry.query_no, **result}
 
 
 @dataclass
@@ -77,12 +106,14 @@ def reset_search_log() -> None:
     _SEARCH_LOG.clear()
 
 
-def _ok(payload: Any) -> dict[str, Any]:
-    text = json.dumps(payload, default=str, ensure_ascii=False)
-    return {"content": [{"type": "text", "text": text}]}
+def tool_result(payload: Any) -> dict[str, Any]:
+    """Text as it is, anything else as JSON."""
+    if not isinstance(payload, str):
+        payload = json.dumps(payload, default=str, ensure_ascii=False)
+    return {"content": [{"type": "text", "text": payload}]}
 
 
-def _error(message: str) -> dict[str, Any]:
+def tool_error(message: str) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": message}], "is_error": True}
 
 
@@ -97,9 +128,9 @@ def _error(message: str) -> dict[str, Any]:
 )
 async def describe_table_tool(args: dict[str, Any]) -> dict[str, Any]:
     try:
-        return _ok(describe_table(args["dataset"], args["table"]))
+        return tool_result(describe_table(args["dataset"], args["table"]))
     except Exception as exc:
-        return _error(f"describe_table failed: {exc}")
+        return tool_error(f"describe_table failed: {exc}")
 
 
 @tool(
@@ -113,9 +144,9 @@ async def describe_table_tool(args: dict[str, Any]) -> dict[str, Any]:
 )
 async def sample_rows_tool(args: dict[str, Any]) -> dict[str, Any]:
     try:
-        return _ok(sample_rows(args["dataset"], args["table"], int(args.get("n", 5))))
+        return tool_result(sample_rows(args["dataset"], args["table"], int(args.get("n", 5))))
     except Exception as exc:
-        return _error(f"sample_rows failed: {exc}")
+        return tool_error(f"sample_rows failed: {exc}")
 
 
 @tool(
@@ -127,23 +158,10 @@ async def sample_rows_tool(args: dict[str, Any]) -> dict[str, Any]:
     {"sql": Annotated[str, "BigQuery Standard SQL query"]},
 )
 async def run_sql_tool(args: dict[str, Any]) -> dict[str, Any]:
-    sql = str(args["sql"])
-    entry = QueryLogEntry(query_no=len(_QUERY_LOG) + 1, sql=sql, status="error")
-    _QUERY_LOG.append(entry)
     try:
-        result = run_sql(sql)
-    except (QueryTooExpensiveError, NonReadOnlyQueryError) as exc:
-        entry.status = "rejected"
-        entry.error = str(exc)
-        return _error(str(exc))
+        return tool_result(run_logged(str(args["sql"])))
     except Exception as exc:
-        entry.error = f"run_sql failed: {exc}"
-        return _error(entry.error)
-    entry.status = "ok"
-    entry.bytes_processed = result["bytes_processed"]
-    entry.row_count = result["row_count"]
-    entry.cache_hit = result["cache_hit"]
-    return _ok({"query_no": entry.query_no, **result})
+        return tool_error(str(exc))
 
 
 @tool(
@@ -156,9 +174,9 @@ async def run_sql_tool(args: dict[str, Any]) -> dict[str, Any]:
 )
 async def read_report_tool(args: dict[str, Any]) -> dict[str, Any]:
     try:
-        return _ok({"date": args["date"], "markdown": read_report(args["date"])})
+        return tool_result({"date": args["date"], "markdown": read_report(args["date"])})
     except Exception as exc:
-        return _error(f"read_report failed: {exc}")
+        return tool_error(f"read_report failed: {exc}")
 
 
 @tool(
@@ -185,7 +203,7 @@ async def search_news_tool(args: dict[str, Any]) -> dict[str, Any]:
         entry.status = "rejected"
         entry.error = f"search cap reached ({settings.news_max_searches}/run)"
         _SEARCH_LOG.append(entry)
-        return _error(
+        return tool_error(
             f"Search cap reached ({settings.news_max_searches} per run) — work "
             "with the results you already have."
         )
@@ -199,44 +217,53 @@ async def search_news_tool(args: dict[str, Any]) -> dict[str, Any]:
         )
     except Exception as exc:
         entry.error = f"search_news failed: {exc}"
-        return _error(entry.error)
+        return tool_error(entry.error)
     entry.status = "ok"
     entry.results = results
     remaining = settings.news_max_searches - used - 1
-    return _ok({"results": results, "searches_remaining": remaining})
+    return tool_result({"results": results, "searches_remaining": remaining})
 
 
+def news_tools() -> list[SdkMcpTool[Any]]:
+    """search_news, but only with a key: the model never sees a tool it can't use."""
+    return [search_news_tool] if get_settings().tavily_api_key else []
+
+
+def full_name(tool_name: str) -> str:
+    """The name the CLI gives one of our tools."""
+    return f"mcp__{SERVER_NAME}__{tool_name}"
+
+
+# The gate allows search_news even when it isn't registered (no key): a tool
+# that isn't registered doesn't exist for the model, so this is safe.
 _TOOLS = [describe_table_tool, sample_rows_tool, run_sql_tool, read_report_tool]
-_NEWS_TOOLS = [search_news_tool]
-
-# The gate allows the name even when the tool isn't registered (no key) — a
-# non-registered tool simply doesn't exist for the model, so this is safe.
-ALLOWED_TOOLS = [f"mcp__{SERVER_NAME}__{t.name}" for t in (*_TOOLS, *_NEWS_TOOLS)]
+ALLOWED_TOOLS = [full_name(t.name) for t in (*_TOOLS, search_news_tool)]
 
 
-async def tool_gate(
-    tool_name: str,
-    tool_input: dict[str, Any],
-    context: ToolPermissionContext,
-) -> PermissionResultAllow | PermissionResultDeny:
-    """Default-deny: only the registered BQ tools may run."""
-    if tool_name in ALLOWED_TOOLS:
-        return PermissionResultAllow()
-    return PermissionResultDeny(
-        message=f"Tool '{tool_name}' is not allowed. Use only the bq tools.",
-    )
+def tool_gate(allowed: Collection[str]) -> CanUseTool:
+    """Default-deny: only the registered tools may run."""
+
+    async def gate(
+        tool_name: str,
+        tool_input: dict[str, Any],
+        context: ToolPermissionContext,
+    ) -> PermissionResultAllow | PermissionResultDeny:
+        if tool_name in allowed:
+            return PermissionResultAllow()
+        return PermissionResultDeny(
+            message=f"Tool '{tool_name}' is not allowed. Use only the bq tools.",
+        )
+
+    return gate
+
+
+def new_server(tools: list[SdkMcpTool[Any]]) -> Any:
+    """An in-process MCP server for one agent run. Resets the query and search logs."""
+    reset_query_log()
+    reset_search_log()
+    return create_sdk_mcp_server(name=SERVER_NAME, version="0.1.0", tools=tools)
 
 
 def build_bq_server() -> Any:
-    """Build the in-process MCP server with the tools available for this run.
-
-    search_news is only registered when TAVILY_API_KEY is configured, so the
-    model never sees a tool it can't use. Also resets the query/search logs:
-    one server build == one agent run.
-    """
-    reset_query_log()
-    reset_search_log()
-    tools = list(_TOOLS)
-    if get_settings().tavily_api_key:
-        tools.extend(_NEWS_TOOLS)
-    return create_sdk_mcp_server(name=SERVER_NAME, version="0.1.0", tools=tools)
+    """The read-only BigQuery tools, plus the past reports and the news."""
+    return new_server([*_TOOLS, *news_tools()])

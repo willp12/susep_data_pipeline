@@ -28,8 +28,8 @@ Parity with the workflows, step by step, on the same image:
                   skipped gate is the expected weekly outcome during the
                   parallel-run, and the run stays green
   run_insights  = `dbt parse` (glossary manifest) then `python -m
-                  src.agent.main` (insights.yml: publishes report + SQL
-                  appendix + run log to GCS and e-mails the report)
+                  src.agent.main` (insights.yml: publishes the edition due,
+                  full or short, to GCS and e-mails it)
 The explicit run_pipeline >> run_insights dependency replaces the fragile
 2-hour gap between the two GH crons: the agent runs iff the ingest succeeded.
 
@@ -95,8 +95,8 @@ PIPELINE_ENV = {
 
 # Same env as the insights.yml job: the subscription OAuth token wins over the
 # API key when set (empty = ignored, src/config.py handles the fallback);
-# model, effort and the US$1.25 budget mirror the CI-only override (local
-# default stays sonnet/0.75 for cheap test runs).
+# model, effort and the US$3.00 budget mirror the CI-only override (local
+# default stays sonnet/1.50 for cheap test runs).
 INSIGHTS_ENV = {
     "GCP_PROJECT_ID": PROJECT_ID,
     "GCP_BQ_LOCATION": "US",
@@ -104,7 +104,7 @@ INSIGHTS_ENV = {
     "ANTHROPIC_API_KEY": "{{ var.value.anthropic_api_key }}",
     "AGENT_MODEL": "claude-opus-5-6",
     "AGENT_EFFORT": "high",
-    "AGENT_MAX_BUDGET_USD": "1.25",
+    "AGENT_MAX_BUDGET_USD": "3.00",
     "BREVO_API_KEY": "{{ var.value.brevo_api_key }}",
     "REPORT_EMAIL_TO": "{{ var.value.get('report_email_to', '') }}",
     "REPORT_EMAIL_FROM": "{{ var.value.get('report_email_from', '') }}",
@@ -189,7 +189,7 @@ with DAG(
         ),
         environment=INSIGHTS_ENV,
         mem_limit="1500m",
-        execution_timeout=timedelta(minutes=30),
+        execution_timeout=timedelta(minutes=60),
         **COMMON,
     )
 

@@ -1,4 +1,5 @@
 import base64
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -31,49 +32,38 @@ def test_render_html_sanitises_injected_markup() -> None:
     assert "análise ok." in html  # legit content survives
 
 
-def test_build_payload_has_parts_and_attachments() -> None:
-    payload = emailer.build_payload(
+def _payload(files: list[Path], to: str = "will@example.com") -> dict[str, Any]:
+    return emailer.build_payload(
         stem="2026-06-09",
         body="## Sumário\ntexto",
-        report_text="--- fm ---\ncorpo",
-        queries_text="## Query 1\nSELECT 1",
+        files=files,
         sender="bot@example.com",
-        to="will@example.com",
+        to=to,
     )
+
+
+def test_build_payload_has_parts_and_attachments(tmp_path: Path) -> None:
+    pdf, sql = tmp_path / "2026-06-09.pdf", tmp_path / "2026-06-09.sql.md"
+    pdf.write_bytes(b"%PDF")
+    sql.write_text("SELECT 1", encoding="utf-8")
+    payload = _payload([pdf, sql])
     assert payload["subject"] == "Insights SUSEP SES — 2026-06-09"
     assert payload["sender"] == {"email": "bot@example.com", "name": "SUSEP Insights"}
     assert payload["to"] == [{"email": "will@example.com"}]
     assert "<h2>Sumário</h2>" in payload["htmlContent"]
     assert payload["textContent"] == "## Sumário\ntexto"
-    names = [att["name"] for att in payload["attachment"]]
     # .txt suffix: Brevo rejects .md attachments ("Unsupported file format").
-    assert names == ["2026-06-09.md.txt", "2026-06-09.sql.md.txt"]
-    decoded = base64.b64decode(payload["attachment"][0]["content"]).decode("utf-8")
-    assert decoded == "--- fm ---\ncorpo"
-
-
-def test_build_payload_without_queries_attachment() -> None:
-    payload = emailer.build_payload(
-        stem="2026-06-09",
-        body="x",
-        report_text="x",
-        queries_text=None,
-        sender="bot@example.com",
-        to="will@example.com",
-    )
     names = [att["name"] for att in payload["attachment"]]
-    assert names == ["2026-06-09.md.txt"]
+    assert names == ["2026-06-09.pdf", "2026-06-09.sql.md.txt"]
+    assert base64.b64decode(payload["attachment"][0]["content"]) == b"%PDF"
+
+
+def test_build_payload_without_files_has_no_attachment_key() -> None:
+    assert "attachment" not in _payload([])
 
 
 def test_recipients_supports_comma_separated_list() -> None:
-    payload = emailer.build_payload(
-        stem="2026-06-09",
-        body="x",
-        report_text="x",
-        queries_text=None,
-        sender="bot@example.com",
-        to="a@x.com, b@y.com",
-    )
+    payload = _payload([], to="a@x.com, b@y.com")
     assert payload["to"] == [{"email": "a@x.com"}, {"email": "b@y.com"}]
 
 
@@ -112,13 +102,13 @@ class _FakePost:
 
 def test_send_report_skips_when_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(emailer, "get_settings", lambda: _settings(brevo_api_key=""))
-    status = emailer.send_report(stem="2026-06-09", body="x", report_text="x", queries_text=None)
+    status = emailer.send_report(stem="2026-06-09", body="x", files=[])
     assert status == "skipped"
 
 
 def test_send_report_skips_without_sender(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(emailer, "get_settings", lambda: _settings(report_email_from=""))
-    status = emailer.send_report(stem="2026-06-09", body="x", report_text="x", queries_text=None)
+    status = emailer.send_report(stem="2026-06-09", body="x", files=[])
     assert status == "skipped"
 
 
@@ -127,7 +117,7 @@ def test_send_report_posts_to_brevo(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(emailer, "get_settings", lambda: _settings())
     monkeypatch.setattr(emailer.httpx, "post", fake)
 
-    status = emailer.send_report(stem="2026-06-09", body="x", report_text="x", queries_text="q")
+    status = emailer.send_report(stem="2026-06-09", body="x", files=[])
     assert status == "sent"
     assert fake.url == emailer._BREVO_URL
     assert fake.headers is not None and fake.headers["api-key"] == "key"
@@ -165,7 +155,7 @@ def test_send_report_failure_is_contained(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(emailer, "get_settings", lambda: _settings())
     monkeypatch.setattr(emailer.httpx, "post", boom)
 
-    status = emailer.send_report(stem="2026-06-09", body="x", report_text="x", queries_text=None)
+    status = emailer.send_report(stem="2026-06-09", body="x", files=[])
     assert status == "failed"
 
 
@@ -174,5 +164,5 @@ def test_send_report_non_2xx_is_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(emailer, "get_settings", lambda: _settings())
     monkeypatch.setattr(emailer.httpx, "post", fake)
 
-    status = emailer.send_report(stem="2026-06-09", body="x", report_text="x", queries_text=None)
+    status = emailer.send_report(stem="2026-06-09", body="x", files=[])
     assert status == "failed"

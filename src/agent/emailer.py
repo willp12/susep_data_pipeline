@@ -1,8 +1,8 @@
 """E-mail delivery of the weekly report (Brevo transactional API).
 
 The e-mail is the human review channel now that reports go straight to GCS
-instead of a PR: HTML body rendered from the analysis markdown, with the raw
-``.md`` of the report and of the SQL appendix attached.
+instead of a PR: the text of the deck in the body, with the PDF, the PowerPoint
+and the SQL appendix attached.
 
 Delivery is best-effort by design: the report is already published when we get
 here, so a failed/unconfigured send logs loudly but never fails the run.
@@ -13,6 +13,8 @@ REPORT_EMAIL_FROM. The sender address must be verified in Brevo.
 from __future__ import annotations
 
 import base64
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -52,43 +54,36 @@ def _recipients(to: str) -> list[dict[str, str]]:
     return [{"email": addr.strip()} for addr in to.split(",") if addr.strip()]
 
 
-def _attachment(name: str, text: str) -> dict[str, str]:
-    return {"name": name, "content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
+def _attachment(file: Path) -> dict[str, str]:
+    # Brevo rejects attachments whose final extension isn't on its allowlist
+    # ("Unsupported file format: md"), hence the .txt suffix. Only the name in
+    # the e-mail changes.
+    name = f"{file.name}.txt" if file.suffix == ".md" else file.name
+    return {"name": name, "content": base64.b64encode(file.read_bytes()).decode("ascii")}
 
 
 def build_payload(
     *,
     stem: str,
     body: str,
-    report_text: str,
-    queries_text: str | None,
+    files: Sequence[Path],
     sender: str,
     to: str,
 ) -> dict[str, Any]:
-    # Brevo rejects attachments whose final extension isn't on its allowlist
-    # ("Unsupported file format: md") — hence the .txt suffix. The GCS copies
-    # keep their .md names; only the e-mail attachment names differ.
-    attachments = [_attachment(f"{stem}.md.txt", report_text)]
-    if queries_text:
-        attachments.append(_attachment(f"{stem}.sql.md.txt", queries_text))
-    return {
+    payload: dict[str, Any] = {
         "sender": {"email": sender, "name": "SUSEP Insights"},
         "to": _recipients(to),
         "subject": f"Insights SUSEP SES — {stem}",
         "htmlContent": render_html(body, stem),
         # Plain-text fallback is the raw markdown; the HTML part is preferred.
         "textContent": body,
-        "attachment": attachments,
     }
+    if files:  # Brevo rejects an empty array
+        payload["attachment"] = [_attachment(file) for file in files]
+    return payload
 
 
-def send_report(
-    *,
-    stem: str,
-    body: str,
-    report_text: str,
-    queries_text: str | None,
-) -> str:
+def send_report(*, stem: str, body: str, files: Sequence[Path]) -> str:
     """Send the report e-mail. Returns 'sent', 'skipped' or 'failed'."""
     settings = get_settings()
     if not is_configured(settings):
@@ -101,8 +96,7 @@ def send_report(
     payload = build_payload(
         stem=stem,
         body=body,
-        report_text=report_text,
-        queries_text=queries_text,
+        files=files,
         sender=settings.report_email_from,
         to=settings.report_email_to,
     )

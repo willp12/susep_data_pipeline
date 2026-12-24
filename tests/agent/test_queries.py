@@ -1,6 +1,4 @@
-from pathlib import Path
-
-from src.agent.queries import render_queries_appendix, write_queries_appendix
+from src.agent.queries import render_queries_appendix
 from src.agent.sdk_tools import QueryLogEntry
 
 
@@ -38,7 +36,7 @@ def test_render_appendix_keeps_failed_queries() -> None:
     assert "SELECT * FROM huge" in out
 
 
-def test_write_appendix_lands_in_queries_subdir(tmp_path: Path) -> None:
-    path = write_queries_appendix("conteudo", "2026-06-09_2", reports_dir=tmp_path)
-    assert path == tmp_path / "queries" / "2026-06-09_2.sql.md"
-    assert path.read_text(encoding="utf-8") == "conteudo"
+def test_render_appendix_titles_a_query_with_its_purpose() -> None:
+    entry = _ok_entry(3)
+    entry.purpose = "Prêmio por linha"
+    assert "## Query 3: Prêmio por linha\n" in render_queries_appendix("2026-12-28", [entry])

@@ -52,7 +52,7 @@ flowchart LR
 
     subgraph SRV["Serving — analytics"]
         RUN["Agente de insights<br/>semanal, GitHub Actions<br/>(WIF + SA read-only)"]
-        GCS[("GCS reports bucket<br/>reports · queries · logs ·<br/>manifest.json")]
+        GCS[("GCS reports bucket<br/>decks · reports · queries ·<br/>logs · manifest.json")]
         MAIL["E-mail<br/>(Brevo API)"]
         CHAT["Chat analítico<br/>local, multi-turn<br/>(make chat)"]
     end
@@ -67,7 +67,7 @@ flowchart LR
 
     FCT -->|"tools read-only<br/>run_sql ≤ 1 GiB"| RUN
     FCT -->|"tools read-only"| CHAT
-    RUN -->|"análise + SQL + log"| GCS
+    RUN -->|"deck + texto + SQL + log"| GCS
     RUN --> MAIL
     GCS -.->|"digest do manifest<br/>(continuidade)"| RUN
     GCS -.->|"digest + read_report"| CHAT
@@ -103,9 +103,8 @@ Trecho do sumário executivo (modo _novo ângulo_):
 > seguros convencional** — e contraiu -18,7% em 2025, com a queda concentrada
 > no segundo semestre.
 
-A cada execução o agente escolhe um modo (aprofundar um fio de um report
-anterior ou abrir um ângulo novo), cita as queries por número e publica análise
-+ apêndice + run log no bucket GCS.
+Este exemplo é de antes do deck de slides: hoje a mesma análise sai em
+PowerPoint editável, PDF e uma versão em texto, com o SQL ainda separado.
 
 ## Setup local
 
@@ -183,12 +182,17 @@ não-interativamente, setar `BOOTSTRAP_ASSUME_YES=1`.
 
 ## Agente de insights
 
-Um agente (Claude Agent SDK) que lê as tabelas do BigQuery e gera um relatório
-semanal de insights de negócio. Os artefatos vão pro **bucket GCS de reports**
-(análise, apêndice de queries e run log) e o report chega por **e-mail** pra
-revisão humana. Roda semanalmente via GitHub Actions (Claude Opus 5.6; a base
-SUSEP atualiza ~mensalmente, então cadência diária só re-analisava dado parado);
-nada é commitado no repo.
+Um agente (Claude Agent SDK) que lê as tabelas do BigQuery e escreve um deck de
+insights de negócio, em **PowerPoint editável e PDF**. Os artefatos vão pro
+**bucket GCS de reports** e o deck chega por **e-mail** pra revisão humana. Roda
+às segundas via GitHub Actions (Claude Opus 5.6); nada é commitado no repo.
+
+A SUSEP publica cerca de uma vez por mês, então há duas edições:
+
+| Edição | Quando | Conteúdo |
+| --- | --- | --- |
+| **completa** | na segunda em que entra mês novo | 5 a 9 slides: o mercado, a história do período, os grupos, o que observar |
+| **curta** | nas outras segundas | 2 ou 3 slides que respondem a uma pergunta que o último deck deixou em aberto |
 
 ### Como funciona
 
@@ -217,30 +221,43 @@ nada é commitado no repo.
   cru da SUSEP, mantido só pra rastreabilidade.
 - **Tools (read-only):** `describe_table`, `sample_rows`, `run_sql` (com dry-run
   obrigatório + cap de ~1 GiB por query) e `read_report`.
-- **Análise separada do SQL:** o corpo do report contém só a análise, citando
-  queries por número (`query_no` retornado pelo `run_sql`). O apêndice
-  `reports/queries/<stem>.sql.md` é montado automaticamente a partir do log de
-  chamadas `run_sql` (incluindo rejeitadas/falhas) — nunca a partir do texto do
-  modelo.
+- **O agente escreve mensagens, o código escreve números** (`src/story/`): um
+  slide chega como mensagem, gráfico e referências a células das queries, como
+  `{q4[last].bruta:pct1}`, e o código as preenche com as linhas do resultado. Um
+  número digitado à mão é recusado, e também um título que diz "caiu" sobre um
+  número que subiu, ou "a maior da série" sem um teste nos dados que prove.
+- **O código desenha os slides** (`src/deck/`): gráficos nativos do PowerPoint,
+  editáveis, com todo texto medido antes de ser desenhado. O LibreOffice gera o
+  PDF.
+- **Todo número tem seu SQL:** as anotações de cada slide trazem as queries por
+  trás dele, a última página lista todas, e o apêndice `<stem>.sql.md` é montado
+  a partir do log de chamadas `run_sql` (incluindo rejeitadas e falhas), nunca a
+  partir do texto do modelo.
 - **Glossário:** as descrições de coluna vêm do `dbt docs` (manifest gerado por
   `dbt parse`), a partir dos `_models.yml`. O `persist_docs` também grava essas
   descrições no BigQuery a cada `dbt build`, então o `describe_table` devolve o
   mesmo texto. Refine-os pra melhorar os insights.
 - **Janela:** foca nos últimos 3 anos de `periodo_ref`.
-- **Guardrails:** gate default-deny (só as tools acima), `max_turns` e
-  `max_budget_usd` (config), além do cap de bytes por query.
+- **Guardrails:** gate default-deny (só as tools acima e as que enviam slides),
+  `max_turns` e `max_budget_usd` (config; a edição curta tem metade), além do cap
+  de bytes por query. Um run cortado pelo budget ainda publica os slides que
+  terminou, se bastarem para um deck.
 
 ### Memória entre runs (continuidade)
 
-Cada run recebe um **digest** dos reports anteriores (datas + títulos dos
-insights) injetado no prompt, e pode puxar um report inteiro via `read_report`.
-A cada execução o agente escolhe um **modo** (declarado no sumário):
+Cada run recebe um **digest** das edições anteriores (datas, títulos dos slides e
+perguntas que ficaram em aberto) no prompt, e pode puxar uma inteira via
+`read_report`. As edições curtas alternam entre dois **modos**:
 
-- **deep-dive** — aprofunda um fio de um report anterior, ou
+- **deep-dive** — aprofunda um fio de uma edição anterior, ou
 - **novo ângulo** — investiga algo ainda não coberto.
 
 Repetir um achado com o mesmo enquadramento é proibido; só vale reabordar uma
 métrica se houver informação nova (novo mês, recorte, causa).
+
+O que uma edição anterior errou fica em `src/story/corrections.toml`. Sai uma vez,
+como página do deck seguinte, e continua nos prompts do agente e do chat, para o
+erro não se repetir.
 
 O histórico vem do **`manifest.json` do bucket GCS** (datas + títulos; 1 GET
 barato por run), e `read_report` baixa o report do bucket — um report publicado
@@ -253,9 +270,9 @@ uv run python scripts/backfill_reports_to_gcs.py   # idempotente
 
 ### Entrega por e-mail
 
-Depois de publicar no GCS, o run envia o report por e-mail via a API
-transacional do [Brevo](https://www.brevo.com): corpo HTML renderizado da
-análise + os `.md` (report e apêndice de queries) anexados. Configuração via
+Depois de publicar no GCS, o run envia a edição por e-mail via a API
+transacional do [Brevo](https://www.brevo.com): a versão em texto no corpo HTML,
+com o PDF, o PowerPoint e o apêndice de queries anexados. Configuração via
 env — `BREVO_API_KEY` (Brevo > SMTP & API > API keys), `REPORT_EMAIL_FROM`
 (remetente **verificado** no Brevo, em Senders & IPs) e `REPORT_EMAIL_TO`
 (aceita lista separada por vírgula). Se faltar qualquer um, o envio é
@@ -267,9 +284,22 @@ está publicado).
 ```bash
 # Pré-requisitos: ANTHROPIC_API_KEY (ou CLAUDE_CODE_OAUTH_TOKEN, ver abaixo)
 # no .env e o bucket de reports criado. O CLI do Claude Code vem com o SDK.
+# O LibreOffice só é necessário para o PDF; sem ele o deck sai do mesmo jeito.
 uv run dbt parse --project-dir dbt --profiles-dir dbt   # gera o glossário
 uv run python -m src.agent.main --dry-run   # só escreve em reports/dry-run/
 uv run python -m src.agent.main             # publica no GCS e envia o e-mail
+uv run python -m src.agent.main --edition completa   # em vez da que cabe hoje
+```
+
+Cada edição deixa estes arquivos no bucket, todos com o nome da data
+(`2026-12-28`, e `_2`, `_3`… para reruns no mesmo dia):
+
+```
+decks/<ano>/<stem>.pptx · .pdf · .json   # o deck, e os dados e testes dele
+reports/<ano>/<stem>.md                  # versão em texto, lida pelos próximos runs e pelo chat
+queries/<ano>/<stem>.sql.md              # o SQL de cada query
+logs/<ano>/<stem>.jsonl                  # run log
+manifest.json                            # índice: edição, títulos, perguntas em aberto
 ```
 
 ## Chat analítico
@@ -330,17 +360,17 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
 ### Em produção (GitHub Actions)
 
 - **`insights.yml`** — `schedule` **semanal** (segundas 14:00 UTC, ~2h depois
-  do ingest) + `workflow_dispatch`. Roda com `AGENT_MODEL=claude-opus-5-6`,
-  `AGENT_EFFORT=high` e budget de US$ 1,25/run (o default local segue
-  sonnet/0,75). O modelo é fixado pelo ID completo, e o CLI do Claude Code pelo
+  do ingest) + `workflow_dispatch`, onde dá para pedir uma edição. Roda com
+  `AGENT_MODEL=claude-opus-5-6`, `AGENT_EFFORT=high` e budget de até US$ 3,00
+  por deck completo, metade disso na edição curta (o default local segue
+  sonnet/1,50). O modelo é fixado pelo ID completo, e o CLI do Claude Code pelo
   `uv.lock`, porque vem dentro do pacote do Agent SDK. Autentica no GCP
   via Workload Identity Federation (SA `bq-agent-readonly`: leitura no BQ +
   `objectAdmin` no bucket de reports), roda o agente, **publica no GCS** e envia
   o e-mail. Nada é commitado no repo; as cópias scratch viram artifact do
-  workflow (7 dias) como rede de segurança. Cada disparo gera um report
-  **novo**: o 1º do dia é `YYYY-MM-DD`, reruns ganham sufixo `_2`, `_3`…
-  (reservado no manifest do bucket). Runs sobrepostos são permitidos (sem
-  `cancel-in-progress`).
+  workflow (7 dias) como rede de segurança. Um run por vez (`concurrency`): o
+  manifest do bucket diz qual edição cabe, e o run que encontra a edição do dia
+  já publicada para ali.
 - **`ingest.yml`** — `schedule` **semanal** (segundas) + `workflow_dispatch`.
   Autentica no GCP por **chave JSON** (`GCP_SA_KEY`, a SA de escrita
   `susep-ingest`), roda `python -m src.main`
@@ -388,6 +418,7 @@ susep-ses-pipeline/
 │   ├── loaders/                  # GCS → BigQuery (load_table_from_uri)
 │   ├── state/                    # ingestion_log, versão dos marts
 │   ├── agent/                    # agente de insights (tools, glossário, histórico, prompt)
+│   ├── story/                    # slides que o agente envia: referências, testes, correções
 │   ├── deck/                     # motor de slides: spec do deck → .pptx editável → PDF
 │   └── chat/                     # chat analítico multi-turn (CLI + Streamlit)
 ├── dbt/

@@ -1,87 +1,20 @@
-from datetime import date
-from pathlib import Path
-
-from src.agent.report import extract_body, render_report, write_local_copy
+from src.agent.report import render_report
 
 
-def test_extract_body_pulls_marker_block() -> None:
-    text = (
-        "let me think about this\n"
-        "===REPORT START===\n## Sumário\nconteúdo\n===REPORT END===\n"
-        "trailing chatter"
+def test_the_run_is_described_above_the_text() -> None:
+    facts = {"edition": "completa", "model": "claude-opus-5-6", "cost_usd": None}
+    assert render_report("2026-12-28_2", "### 3. Título\n\ntexto", facts) == (
+        "---\n"
+        "date: 2026-12-28\n"
+        "edition: completa\n"
+        "model: claude-opus-5-6\n"
+        "cost_usd: null\n"
+        "generated_by: susep-insights-agent\n"
+        "---\n"
+        "\n"
+        "# Insights SUSEP SES — 2026-12-28_2\n"
+        "\n"
+        "### 3. Título\n"
+        "\n"
+        "texto\n"
     )
-    assert extract_body(text) == "## Sumário\nconteúdo"
-
-
-def test_extract_body_falls_back_without_markers() -> None:
-    assert extract_body("  só texto cru  ") == "só texto cru"
-
-
-def test_render_report_has_frontmatter_and_body() -> None:
-    out = render_report(
-        report_date=date(2026, 5, 20),
-        model="claude-sonnet-4-6",
-        body="## Insights\n...",
-        queries_run=7,
-        cost_usd=0.1234,
-        ingestion_date_covered="2026-04-26",
-    )
-    assert out.startswith("---\n")
-    assert "date: 2026-05-20" in out
-    assert "model: claude-sonnet-4-6" in out
-    assert "queries_run: 7" in out
-    assert "cost_usd: 0.1234" in out
-    assert "ingestion_date_covered: 2026-04-26" in out
-    assert "## Insights" in out
-
-
-def test_render_report_handles_null_cost() -> None:
-    out = render_report(
-        report_date=date(2026, 5, 20),
-        model="sonnet",
-        body="x",
-        queries_run=0,
-        cost_usd=None,
-        ingestion_date_covered=None,
-    )
-    assert "cost_usd: null" in out
-    assert "ingestion_date_covered: null" in out
-
-
-def test_render_report_references_queries_file() -> None:
-    out = render_report(
-        report_date=date(2026, 6, 9),
-        model="sonnet",
-        body="x",
-        queries_run=3,
-        cost_usd=None,
-        ingestion_date_covered=None,
-        queries_file="queries/2026-06-09.sql.md",
-    )
-    assert "queries_file: queries/2026-06-09.sql.md" in out
-
-
-def test_render_report_queries_file_defaults_to_null() -> None:
-    out = render_report(
-        report_date=date(2026, 6, 9),
-        model="sonnet",
-        body="x",
-        queries_run=0,
-        cost_usd=None,
-        ingestion_date_covered=None,
-    )
-    assert "queries_file: null" in out
-
-
-def test_write_local_copy_writes_stem_file(tmp_path: Path) -> None:
-    path = write_local_copy("hello", "2026-05-20_2", reports_dir=tmp_path)
-    assert path == tmp_path / "2026-05-20_2.md"
-    assert path.read_text(encoding="utf-8") == "hello"
-
-
-def test_write_local_copy_overwrites_stale_scratch(tmp_path: Path) -> None:
-    # Stem uniqueness is the manifest's job (publisher.reserve_stem); locally
-    # an existing file is stale scratch and must be replaced.
-    write_local_copy("old", "2026-05-20", reports_dir=tmp_path)
-    path = write_local_copy("new", "2026-05-20", reports_dir=tmp_path)
-    assert path.read_text(encoding="utf-8") == "new"
