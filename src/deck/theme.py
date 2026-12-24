@@ -113,7 +113,7 @@ COVER_SUBTITLE = Box(0.8, 3.65, 8.6, 1.0)
 TRACKER = Box(0.6, 0.36, 9.0, 0.22)
 TITLE = Box(0.6, 0.66, 12.13, 0.88)
 BODY = Box(0.6, 1.72, 12.13, 4.93)
-FOOTER = Box(0.6, 6.78, 11.3, 0.46)
+FOOTER = Box(0.6, 6.78, 11.3, 0.5)  # three lines
 PAGE_NUMBER = Box(12.13, 6.78, 0.6, 0.22)
 PANEL_W = 3.58
 

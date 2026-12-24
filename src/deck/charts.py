@@ -428,7 +428,7 @@ def draw_bars(canvas: Canvas, spec: BarChart, box: Box, alt: str) -> float:
     if spec.side:
         top = max(top, box.y + 0.42)
     # PowerPoint wraps a name well before it touches the bars, hence the margin.
-    widest_name = max(text_width(name, _LABEL_SIZE) for name in spec.categories)
+    widest_name = max(text_width(name, _LABEL_SIZE) for name in spec.categories) + 0.02
     names_w = min(widest_name + _NAMES_MARGIN, 0.42 * box.w)
     side_w = 1.0 if spec.side else 0.0
     row = min((box.bottom - top) / len(spec.categories), 0.62)

@@ -44,6 +44,17 @@ def test_parse_reads_bold() -> None:
     assert parse("") == [Run("")]
 
 
+def test_a_line_that_fills_the_box_counts_as_broken() -> None:
+    # PowerPoint and LibreOffice disagree on the last hundredth of an inch.
+    width = text_width("palavra palavra", 14)
+    assert len(line_widths([Run("palavra palavra")], width, 14)) == 2
+    assert len(line_widths([Run("palavra palavra")], width + 0.02, 14)) == 1
+
+
+def test_a_line_takes_what_both_programs_give_it() -> None:
+    assert text_height([[Run("a")]], 5, 10) == pytest.approx(12 / 72)
+
+
 def test_height_counts_lines_and_gaps() -> None:
     one = text_height([[Run("a")]], 5, 14)
     assert text_height([[Run("a")], [Run("b")]], 5, 14, gap=6) == pytest.approx(2 * one + 6 / 72)

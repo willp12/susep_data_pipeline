@@ -18,7 +18,15 @@ from pptx.oxml.ns import nsdecls, qn
 from src.deck import theme
 from src.deck.canvas import ALIGN, Align, Canvas, fill_with, write_runs
 from src.deck.fmt import MINUS, number
-from src.deck.metrics import Paragraph, Run, parse, text_height, text_width, widest_word
+from src.deck.metrics import (
+    Paragraph,
+    Run,
+    line_widths,
+    parse,
+    text_height,
+    text_width,
+    widest_word,
+)
 from src.deck.spec import Cell, HeatMap, Marimekko, MekkoColumn, Table
 from src.deck.template import emu
 from src.deck.theme import Box, Color, text_on, xml_slot
@@ -108,7 +116,7 @@ def draw_table(canvas: Canvas, spec: Table, box: Box) -> float:
             for text, width in zip(row, inner, strict=True)
             for run in text
             for word in run.text.split(" ")
-            if text_width(word, size, bold=bool(run.bold)) > width
+            if len(line_widths([Run(word, bold=run.bold)], width, size)) > 1
         ]
 
     for size in (14.0, 13.0, 12.0, 11.0):

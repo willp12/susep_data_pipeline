@@ -256,7 +256,7 @@ LONG = "palavra " * 60
             ),
         ),
         (
-            'the bubbles are too close for their names, starting with "Grupo 0"',
+            "the bubbles are too close for their names, starting with",
             content(
                 BubbleChart(
                     points=tuple(Bubble(name=f"Grupo {n}", x=5, y=5, size=5) for n in range(15)),

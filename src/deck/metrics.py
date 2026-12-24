@@ -20,9 +20,9 @@ from src.deck.theme import Color
 
 _WIDTHS_FILE = Path(__file__).with_name("font_widths.json")
 _UNKNOWN_CHAR = 0.6  # em; a bit wider than the average letter
-_LEADING = {"georgia": 1.14, "arial": 1.17}
-# Renderers round glyph positions, so allow a hair more than the box.
-_SLACK = 0.04
+_LINE = 1.2  # height of a line, in font sizes; the same in PowerPoint and LibreOffice
+# A line this close to the edge of the box, in inches, breaks in one of the two.
+_EDGE = 0.01
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 
 
@@ -75,7 +75,7 @@ def line_widths(
         for char in run.text
     ]
     width = max(width, 0.05)  # a box squeezed to nothing still ends
-    limit = width + _SLACK
+    limit = width - _EDGE
     lines: list[float] = []
     line = word = space = 0.0
     for char, advance in [*glyphs, (" ", 0.0)]:
@@ -87,8 +87,8 @@ def line_widths(
             line = space = 0.0
         line += space + word
         while line > limit:  # one word wider than the box gets chopped
-            lines.append(width)
-            line -= width
+            lines.append(limit)
+            line -= limit
         word, space = 0.0, advance
     return [*lines, line]
 
@@ -100,15 +100,13 @@ def text_height(
     *,
     bold: bool = False,
     gap: float = 0.0,
-    serif: bool = False,
 ) -> float:
     """Height in inches of the paragraphs in a box ``width`` wide, ``gap`` points apart."""
-    leading = _LEADING["georgia" if serif else "arial"]
     total = 0.0
     for paragraph in paragraphs:
         tallest = max((run.size or size for run in paragraph), default=size)
-        lines = len(line_widths(paragraph, width, size, bold=bold, serif=serif))
-        total += lines * tallest * leading / 72
+        lines = len(line_widths(paragraph, width, size, bold=bold))
+        total += lines * tallest * _LINE / 72
     return total + gap / 72 * max(len(paragraphs) - 1, 0)
 
 
