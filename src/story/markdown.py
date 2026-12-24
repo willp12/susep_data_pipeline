@@ -43,6 +43,13 @@ def write_deck(deck: Deck, *, data: bool = True) -> str:
     return "\n\n".join(parts)
 
 
+def write_page(slide: ContentSlide | SummarySlide, *, data: bool = True) -> str:
+    """One page on its own, as its reader will see it."""
+    if isinstance(slide, SummarySlide):
+        return write_summary(slide)
+    return f"**{slide.title}**\n\n{write_content(slide, data=data)}"
+
+
 def write_summary(slide: SummarySlide) -> str:
     blocks = "\n".join(f"- **{b.number}** {b.heading}. {b.text}" for b in slide.blocks)
     return f"**{slide.title}**\n\n{blocks}\n\n_{slide.source}_"

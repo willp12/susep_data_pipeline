@@ -17,9 +17,10 @@ from pydantic import ValidationError
 from src.deck.spec import Block, ContentSlide, CoverSlide, Deck, SummarySlide
 from src.story.draft import ClosingDraft, CoverDraft, SlideDraft
 from src.story.edition import Edition
-from src.story.markdown import write_content, write_summary
+from src.story.markdown import write_page
 from src.story.method import method_page
 from src.story.results import Reader, Result, StoryError
+from src.story.review import SUMMARY
 from src.story.slides import Coverage, Page, Verdict, explain, resolve_slide, resolve_summary
 
 log = structlog.get_logger(__name__)
@@ -63,7 +64,7 @@ class Storyline:
     ) -> None:
         self.edition = edition
         self.coverage = coverage
-        self._results = results
+        self.results = results
         self._pages: dict[int, Page] = {}
         self._drafts: dict[int, dict[str, Any]] = {}
         self._rejected: set[int] = set()
@@ -84,8 +85,10 @@ class Storyline:
             return Reply(False, _listing(f"slide {position} is not in the deck yet", verdict))
         self._rejected.discard(position)
         self._pages[position] = verdict.page
+        self.reopen()
         log.info("story.slide.accepted", position=position, title=verdict.page.slide.title)
-        return Reply(True, f"slide {position} accepted. It reads:\n\n{_reads(verdict.page.slide)}")
+        reads = write_page(verdict.page.slide, data=False)
+        return Reply(True, f"slide {position} accepted. It reads:\n\n{reads}")
 
     def fix(self, position: int, changes: Mapping[str, Any]) -> Reply:
         """Resubmit a slide with some of its fields replaced."""
@@ -97,7 +100,12 @@ class Storyline:
         self._drafts.pop(position, None)
         self._pages.pop(position, None)
         self._rejected.discard(position)
+        self.reopen()
         return Reply(True, f"position {position} is empty. {self._progress()}")
+
+    def reopen(self) -> None:
+        """Forget the summary: it was written for other slides."""
+        self._closing = None
 
     def close(self, raw: Mapping[str, Any]) -> Reply:
         """Try the summary and the cover. Accepting them ends the deck."""
@@ -113,13 +121,13 @@ class Storyline:
             return Reply(False, _listing("not closed", Verdict(problems=tuple(explain(error)))))
         except StoryError as error:
             return Reply(False, f"not closed: cover: {error}")
-        verdict = resolve_summary(draft, self._results(), self.coverage)
+        verdict = resolve_summary(draft, self.results(), self.coverage)
         if not verdict.page:
             log.info("story.closing.rejected", problems=verdict.problems)
             return Reply(False, _listing("not closed", verdict))
         self._closing = (verdict.page, draft, bars)
         log.info("story.closed", title=verdict.page.slide.title)
-        reads = _reads(verdict.page.slide)
+        reads = write_page(verdict.page.slide)
         return Reply(True, f"deck closed. The summary reads:\n\n{reads}\n\nStop here.")
 
     def _resolve(self, raw: Mapping[str, Any]) -> Verdict:
@@ -127,10 +135,10 @@ class Storyline:
             draft = SlideDraft.model_validate(raw)
         except ValidationError as error:
             return Verdict(problems=tuple(explain(error)))
-        return resolve_slide(draft, self._results(), self.coverage)
+        return resolve_slide(draft, self.results(), self.coverage)
 
     def _cover_bars(self, draft: CoverDraft) -> tuple[float, ...]:
-        reader = Reader(self._results())
+        reader = Reader(self.results())
         values = reader.result(draft.query).column(draft.column)
         bars = [float(v) for v in values if isinstance(v, int | float) and v >= 0]
         if len(bars) != len(values) or len(bars) < 6 or not any(bars):
@@ -148,8 +156,10 @@ class Storyline:
         return self._closing is not None
 
     @property
-    def missing(self) -> str:
+    def missing(self) -> str | None:
         """What still stands between the agent and a finished deck."""
+        if self.closed:
+            return None
         if not self.publishable:
             return f"The deck isn't done: {self._progress()}. Send the missing slides."
         return f"The deck isn't closed: {self._progress()}. Call close_deck."
@@ -161,6 +171,11 @@ class Storyline:
         sections = list(dict.fromkeys(page.slide.tracker for page in ordered))
         return [_number_section(page, sections) for page in ordered]
 
+    def sheets(self) -> dict[int, Page]:
+        """What a reviewer reads, in the order of the deck: the summary and the slides."""
+        slides = {position: self._pages[position] for position in sorted(self._pages)}
+        return {SUMMARY: self._summary(), **slides}
+
     @property
     def questions(self) -> list[str]:
         return list(self._closing[1].questions) if self._closing else []
@@ -170,7 +185,7 @@ class Storyline:
         """Whether what was accepted so far makes a deck, closed or not."""
         return len(self._pages) >= self.edition.slides[0]
 
-    def deck(self, corrections: Sequence[ContentSlide] = ()) -> Deck:
+    def deck(self, corrections: Sequence[ContentSlide] = (), review: str = "") -> Deck:
         """Cover, summary, pages, ``corrections`` and the method page.
 
         A run cut short by its budget still publishes the pages that passed: the
@@ -183,7 +198,7 @@ class Storyline:
             self._cover(),
             *(page.slide for page in self._numbered().values()),
             *corrections,
-            method_page(self._numbered(), self._results(), self.coverage),
+            method_page(self._numbered(), self.results(), self.coverage, review),
         )
         return Deck(title=f"{DECK_TITLE} {month}", slides=slides)
 
@@ -191,7 +206,7 @@ class Storyline:
         """Everything behind the deck: tests, queries and their rows."""
         numbered = self._numbered()
         used = sorted({query for page in numbered.values() for query in page.queries})
-        results = self._results()
+        results = self.results()
         return {
             "edition": self.edition.name,
             "period": f"{self.coverage.latest_month:%Y-%m}",
@@ -215,9 +230,10 @@ class Storyline:
 
     def _numbered(self) -> dict[int, Page]:
         """Summary and pages under the number printed on them. The cover is page 1."""
-        pages = self.pages
-        summary = self._closing[0] if self._closing else _titles_as_summary(pages, self.coverage)
-        return dict(enumerate([summary, *pages], start=2))
+        return dict(enumerate([self._summary(), *self.pages], start=2))
+
+    def _summary(self) -> Page:
+        return self._closing[0] if self._closing else _titles_as_summary(self.pages, self.coverage)
 
     def _cover(self) -> CoverSlide:
         latest = self.coverage.latest_month
@@ -260,13 +276,6 @@ def _titles_as_summary(pages: Sequence[Page], coverage: Coverage) -> Page:
         blocks=blocks,
     )
     return Page(slide, frozenset())
-
-
-def _reads(slide: ContentSlide | SummarySlide) -> str:
-    """The slide as its reader will see it, so the author can proofread the sentences."""
-    if isinstance(slide, SummarySlide):
-        return write_summary(slide)
-    return f"**{slide.title}**\n\n{write_content(slide, data=False)}"
 
 
 def _listing(headline: str, verdict: Verdict) -> str:

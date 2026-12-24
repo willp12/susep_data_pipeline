@@ -234,6 +234,13 @@ SUSEP publishes about once a month, so there are two editions:
   `{q4[last].bruta:pct1}`, and the code fills them in from the rows. A figure
   typed by hand is refused, and so is a title that says "caiu" over a number
   that rose, or "a maior da série" without a test on the data that proves it.
+- **A second agent reviews the deck** (`src/agent/reviewer.py`). It sees the
+  finished pages, as images and text, and the SQL behind them, but not how the
+  author got there. It looks for what code can't catch: a merger read as growth,
+  an abnormal base, a guessed cause, a title that says too much, a crowded
+  chart. It can query the tables to settle a doubt. The author fixes each point
+  or defends the slide, for up to two rounds, and a slide still refused after
+  that doesn't go out. The method page says what the review found.
 - **Slides are drawn by code** (`src/deck/`): native PowerPoint charts, editable
   in place, with every text measured before it is drawn. LibreOffice makes the
   PDF.
@@ -247,9 +254,10 @@ SUSEP publishes about once a month, so there are two editions:
   the same text. Refine them to improve the insights.
 - **Window:** focuses on the last 3 years of `periodo_ref`.
 - **Guardrails:** default-deny gate (only the tools above and the ones that send
-  slides), `max_turns` and `max_budget_usd` (config; a short edition gets half),
-  plus the per-query byte cap. A run cut by the budget still publishes the slides
-  it finished, if they are enough for a deck.
+  slides), `max_turns` and `max_budget_usd` (config; a short edition gets half,
+  and the reviewer has its own cap, half of the author's), plus the per-query
+  byte cap. A run cut by the budget still publishes the slides it finished, if
+  they are enough for a deck.
 
 ### Cross-run memory (continuity)
 
@@ -374,8 +382,8 @@ key required:
 - **`insights.yml`** — **weekly** `schedule` (Mondays 14:00 UTC, ~2 h after
   the ingest) + `workflow_dispatch`, where you can ask for a given edition. Runs
   with `AGENT_MODEL=claude-opus-5-6`, `AGENT_EFFORT=high` and a budget of up to
-  US$ 3.00 per full deck, half of it for a short one (the local default stays
-  sonnet/1.50). The model is pinned by its full ID, and the Claude Code CLI by
+  US$ 3.00 per full deck, plus US$ 1.50 for its review, and half of both for a
+  short one (the local default stays sonnet/1.50). The model is pinned by its full ID, and the Claude Code CLI by
   `uv.lock`, since it ships inside the Agent SDK wheel. Authenticates to
   GCP via Workload Identity Federation (SA `bq-agent-readonly`: BigQuery read
   + `objectAdmin` on the reports bucket), runs the agent, **publishes to GCS**

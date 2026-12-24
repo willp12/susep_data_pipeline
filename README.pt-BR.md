@@ -226,6 +226,13 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
   `{q4[last].bruta:pct1}`, e o código as preenche com as linhas do resultado. Um
   número digitado à mão é recusado, e também um título que diz "caiu" sobre um
   número que subiu, ou "a maior da série" sem um teste nos dados que prove.
+- **Um segundo agente revisa o deck** (`src/agent/reviewer.py`). Ele vê as páginas
+  prontas, em imagem e em texto, e o SQL por trás delas, mas não o raciocínio do
+  autor. Procura o que o código não enxerga: fusão lida como crescimento, base
+  anormal, causa adivinhada, título que diz demais, gráfico congestionado. Pode
+  consultar as tabelas para tirar uma dúvida. O autor corrige cada ponto ou
+  defende o slide, por até duas rodadas, e o slide que continua recusado não sai.
+  A página de método conta o que a revisão encontrou.
 - **O código desenha os slides** (`src/deck/`): gráficos nativos do PowerPoint,
   editáveis, com todo texto medido antes de ser desenhado. O LibreOffice gera o
   PDF.
@@ -239,9 +246,10 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
   mesmo texto. Refine-os pra melhorar os insights.
 - **Janela:** foca nos últimos 3 anos de `periodo_ref`.
 - **Guardrails:** gate default-deny (só as tools acima e as que enviam slides),
-  `max_turns` e `max_budget_usd` (config; a edição curta tem metade), além do cap
-  de bytes por query. Um run cortado pelo budget ainda publica os slides que
-  terminou, se bastarem para um deck.
+  `max_turns` e `max_budget_usd` (config; a edição curta tem metade, e o revisor
+  tem o seu próprio limite, metade do limite do autor), além do cap de bytes por
+  query. Um run cortado pelo budget ainda publica os slides que terminou, se
+  bastarem para um deck.
 
 ### Memória entre runs (continuidade)
 
@@ -362,8 +370,8 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
 - **`insights.yml`** — `schedule` **semanal** (segundas 14:00 UTC, ~2h depois
   do ingest) + `workflow_dispatch`, onde dá para pedir uma edição. Roda com
   `AGENT_MODEL=claude-opus-5-6`, `AGENT_EFFORT=high` e budget de até US$ 3,00
-  por deck completo, metade disso na edição curta (o default local segue
-  sonnet/1,50). O modelo é fixado pelo ID completo, e o CLI do Claude Code pelo
+  por deck completo, mais US$ 1,50 para a revisão, e metade disso na edição curta
+  (o default local segue sonnet/1,50). O modelo é fixado pelo ID completo, e o CLI do Claude Code pelo
   `uv.lock`, porque vem dentro do pacote do Agent SDK. Autentica no GCP
   via Workload Identity Federation (SA `bq-agent-readonly`: leitura no BQ +
   `objectAdmin` no bucket de reports), roda o agente, **publica no GCS** e envia

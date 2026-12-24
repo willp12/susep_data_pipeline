@@ -72,16 +72,16 @@ def query_results() -> dict[int, Result]:
 )
 async def run_sql_tool(args: dict[str, Any]) -> dict[str, Any]:
     try:
-        return tool_result(preview(run_logged(str(args["sql"]), str(args["purpose"]))))
+        result = run_logged(str(args["sql"]), str(args["purpose"]))
     except Exception as exc:
         return tool_error(str(exc))
-
-
-def preview(result: Mapping[str, Any]) -> str:
-    """The rows as a compact table, without the middle of a long one."""
-    rows: Sequence[Mapping[str, Any]] = result["rows"]
     mib = (result["bytes_processed"] or 0) / _MIB
-    lines = [f"query_no {result['query_no']}: {len(rows)} rows, {mib:.1f} MiB"]
+    return tool_result(f"query_no {result['query_no']}, {mib:.1f} MiB\n{preview(result['rows'])}")
+
+
+def preview(rows: Sequence[Mapping[str, Any]]) -> str:
+    """The rows as a compact table, without the middle of a long one."""
+    lines = [f"{len(rows)} rows"]
     if not rows:
         return lines[0]
     lines.append(" | ".join(rows[0]))
@@ -99,7 +99,7 @@ def _short(value: Any) -> str:
     return f"{value:.0f}" if abs(value) >= 1000 else f"{value:.4g}"
 
 
-def _object(name: str, about: str, **others: Any) -> dict[str, Any]:
+def free_form(name: str, about: str, **others: Any) -> dict[str, Any]:
     """Schema with one free-form object. The storyline validates it and reports every
     problem with its place; the SDK's own check would stop at the first, without one."""
     properties = {**others, name: {"type": "object", "description": about}}
@@ -123,19 +123,19 @@ def _slide_tools(story: Storyline) -> list[SdkMcpTool[Any]]:
         "numbers, draws the chart, tests the claims and measures the text. It answers with the "
         "finished sentences, or with everything that has to be fixed; a slide that isn't accepted "
         'isn\'t in the deck. The fields are in "How to write a slide", in your instructions.',
-        _object("slide", "a Slide", position=_POSITION),
+        free_form("slide", "a Slide", position=_POSITION),
     )
     async def submit_slide(args: dict[str, Any]) -> dict[str, Any]:
-        return answer(lambda: story.submit(int(args["position"]), _parsed(args["slide"])))
+        return answer(lambda: story.submit(int(args["position"]), parsed(args["slide"])))
 
     @tool(
         "fix_slide",
         "Resubmit a slide you already sent, changing only some of its top-level fields. "
         'Example: {"position": 2, "changes": {"title": "..."}}',
-        _object("changes", "fields of the Slide to replace", position=_POSITION),
+        free_form("changes", "fields of the Slide to replace", position=_POSITION),
     )
     async def fix_slide(args: dict[str, Any]) -> dict[str, Any]:
-        return answer(lambda: story.fix(int(args["position"]), _parsed(args["changes"])))
+        return answer(lambda: story.fix(int(args["position"]), parsed(args["changes"])))
 
     @tool("drop_slide", "Take the slide in that position out of the deck.", {"position": int})
     async def drop_slide(args: dict[str, Any]) -> dict[str, Any]:
@@ -145,20 +145,20 @@ def _slide_tools(story: Storyline) -> list[SdkMcpTool[Any]]:
         "close_deck",
         "Finish the deck with the executive summary, the cover and the questions left open. Call "
         'it once every slide is accepted. The fields are in "How to write a slide".',
-        _object("closing", "a Closing"),
+        free_form("closing", "a Closing"),
     )
     async def close_deck(args: dict[str, Any]) -> dict[str, Any]:
-        return answer(lambda: story.close(_parsed(args["closing"])))
+        return answer(lambda: story.close(parsed(args["closing"])))
 
     return [submit_slide, fix_slide, drop_slide, close_deck]
 
 
-def _parsed(value: Any) -> dict[str, Any]:
+def parsed(value: Any) -> dict[str, Any]:
     """Models sometimes send a nested object as a JSON string."""
-    parsed = json.loads(value) if isinstance(value, str) else value
-    if not isinstance(parsed, dict):
-        raise ValueError("send an object with the fields described in the tool")
-    return parsed
+    content = json.loads(value) if isinstance(value, str) else value
+    if not isinstance(content, dict):
+        raise ValueError("send an object with the fields described in your instructions")
+    return content
 
 
 _READ_TOOLS = [describe_table_tool, sample_rows_tool, run_sql_tool, read_report_tool]
@@ -180,17 +180,19 @@ def build_story_server(story: Storyline) -> Any:
     return new_server([*_READ_TOOLS, *news_tools(), *_slide_tools(story)])
 
 
-def finish_first(story: Storyline, reminders: int = 2) -> HookCallback:
-    """Stop hook: an agent that ends its turn with the deck open is sent back."""
+def stop_unless(missing: Callable[[], str | None], reminders: int = 2) -> HookCallback:
+    """Stop hook: an agent that ends its turn with something ``missing`` is sent back."""
     sent = 0
 
     async def check(
         hook_input: HookInput, tool_use_id: str | None, context: HookContext
     ) -> HookJSONOutput:
         nonlocal sent
-        if story.closed or sent >= reminders:
+        reason = missing()
+        if not reason or sent >= reminders:
+            sent = 0  # the next turn gets its own reminders
             return {}
         sent += 1
-        return {"decision": "block", "reason": story.missing}
+        return {"decision": "block", "reason": reason}
 
     return check

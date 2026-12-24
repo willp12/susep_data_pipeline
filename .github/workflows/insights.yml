@@ -98,8 +98,9 @@ jobs:
           # Weekly cadence buys a stronger model. The full ID (not the "opus"
           # alias) keeps an SDK bump from changing the model on its own.
           # CI-only override: the local default stays sonnet/1.50 for cheap
-          # test runs (see src/config.py). The cap is for a full deck; a short
-          # edition gets half of it.
+          # test runs (see src/config.py). The cap is for writing a full deck;
+          # its review may cost half as much again, and a short edition gets
+          # half of both.
           AGENT_MODEL: claude-opus-5-6
           AGENT_EFFORT: high
           AGENT_MAX_BUDGET_USD: "3.00"

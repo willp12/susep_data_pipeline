@@ -131,6 +131,30 @@ def test_the_record_keeps_tests_and_rows_by_page(story: Storyline) -> None:
     assert len(record["questions"]) == 2
 
 
+def test_a_deck_that_changes_has_to_be_closed_again(story: Storyline) -> None:
+    _fill(story)
+    assert story.close(closing()).accepted
+    assert story.missing is None
+
+    assert story.fix(1, {"section": "Danos"}).accepted
+    assert not story.closed
+    assert "Call close_deck" in (story.missing or "")
+
+    story.close(closing())
+    story.drop(2)
+    assert not story.closed
+
+
+def test_a_reviewer_reads_what_will_be_printed(story: Storyline) -> None:
+    _fill(story)
+    titles = [page.slide.title for page in story.sheets().values()]
+    printed = [slide.title for slide in story.deck().slides[1:-1]]
+    assert list(story.sheets()) == [0, 1, 2]
+    assert titles == printed
+    story.close(closing())
+    assert story.sheets()[0].slide.title.startswith("O mercado parou de crescer")
+
+
 def test_a_deck_left_open_still_has_a_summary(story: Storyline) -> None:
     _fill(story)
     deck = story.deck()

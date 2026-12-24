@@ -1,9 +1,10 @@
 """Entrypoint for the SUSEP insights agent.
 
 One run writes one edition. The agent sends messages, queries and tests through
-``story_tools``; the ``src.story`` package turns them into slides, and this
-module publishes the result to the GCS reports bucket, the source of truth.
-Local copies under `reports/` are scratch only (salvage if the upload fails).
+``story_tools``, and the ``src.story`` package turns them into slides. A second
+agent reviews the deck (see ``reviewer``), and this module publishes the result
+to the GCS reports bucket, the source of truth. Local copies under `reports/`
+are scratch only (salvage if the upload fails).
 
 Run locally (needs an agent provider in .env: ANTHROPIC_API_KEY,
 CLAUDE_CODE_OAUTH_TOKEN or AGENT_PROVIDER=local; the Agent SDK ships its own
@@ -13,8 +14,8 @@ Claude Code CLI; the PDF needs LibreOffice):
     uv run python -m src.agent.main --dry-run          # only writes reports/dry-run/
     uv run python -m src.agent.main --edition curta    # instead of what is due today
 
-Guardrails: an isolated session with a default-deny tool gate (see
-``options``), a turn cap and a USD budget cap (both from config), on top of the
+Guardrails: isolated sessions with a default-deny tool gate (see ``options``),
+a turn cap and a USD budget cap for each one (from config), on top of the
 per-query byte cap already enforced in run_sql.
 """
 
@@ -23,21 +24,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
-from claude_agent_sdk import (
-    AssistantMessage,
-    ClaudeAgentOptions,
-    ClaudeSDKError,
-    ResultMessage,
-    TextBlock,
-    query,
-)
+from claude_agent_sdk import ClaudeAgentOptions
 
 from src.agent.brief import build_system_prompt
 from src.agent.coverage import read_coverage
@@ -48,19 +40,16 @@ from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore, publish_run, reserve_stem
 from src.agent.queries import render_queries_appendix
 from src.agent.report import render_report, write_edition
+from src.agent.reviewer import BUDGET_SHARE, Outcome, review_deck
 from src.agent.runlog import collector, get_run_log_lines
 from src.agent.sdk_tools import get_query_log
-from src.agent.story_tools import (
-    STORY_TOOLS,
-    build_story_server,
-    finish_first,
-    query_results,
-)
-from src.config import get_settings
+from src.agent.session import AgentSession
+from src.agent.story_tools import STORY_TOOLS, build_story_server, query_results, stop_unless
+from src.config import Settings, get_settings
 from src.story.corrections import corrections_page, pending_batches
 from src.story.edition import EDITIONS, FULL, plan_edition
 from src.story.markdown import write_deck
-from src.story.storyline import Storyline
+from src.story.storyline import Storyline, UnfinishedDeckError
 
 log = structlog.get_logger(__name__)
 
@@ -69,56 +58,24 @@ _REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 _USER_PROMPT = "Escreva a edição de hoje, do primeiro ao último slide, e feche o deck."
 
 
-async def _prompt_stream() -> AsyncIterator[dict[str, Any]]:
-    """Yield the user prompt as a streaming message.
+async def _write_and_review(
+    story: Storyline, options: ClaudeAgentOptions, settings: Settings, review_budget_usd: float
+) -> tuple[AgentSession, Outcome]:
+    """One agent writes the deck, another reviews it, and the first one fixes it.
 
-    can_use_tool requires streaming input mode, so the prompt must be an async
-    iterable rather than a plain string. We emit one user message; the SDK ends
-    input once this generator is exhausted.
+    A session cut short by its budget still counts if it left enough slides:
+    every one that was accepted is complete.
     """
-    yield {
-        "type": "user",
-        "session_id": "",
-        "message": {"role": "user", "content": _USER_PROMPT},
-        "parent_tool_use_id": None,
-    }
-
-
-@dataclass
-class _Session:
-    """What one agent session leaves behind, besides the slides."""
-
-    model: str
-    cost_usd: float | None = None
-    last_words: str = ""
-
-
-async def _write_story(story: Storyline, options: ClaudeAgentOptions, model: str) -> _Session:
-    """Let the agent write. A session cut short still counts if it left a deck."""
-    session = _Session(model)
-    try:
-        async for message in query(prompt=_prompt_stream(), options=options):
-            if isinstance(message, AssistantMessage):
-                session.model = message.model or session.model
-                for block in message.content:
-                    if isinstance(block, TextBlock):
-                        session.last_words = block.text
-            elif isinstance(message, ResultMessage):
-                session.cost_usd = message.total_cost_usd
-                log.info(
-                    "agent.run.result",
-                    cost_usd=message.total_cost_usd,
-                    num_turns=message.num_turns,
-                    is_error=message.is_error,
-                )
-    except ClaudeSDKError as error:
-        # The budget ran out, usually. Every slide accepted so far is complete.
+    async with AgentSession("author", options) as author:
+        await author.tell(_USER_PROMPT)
         if not story.publishable:
-            raise
-        log.warning("agent.run.cut_short", error=str(error), slides=len(story.pages))
+            raise UnfinishedDeckError(f"{story.missing} ({author.trouble or author.answer[-500:]})")
+        review = await review_deck(story, author, settings, review_budget_usd)
+    if not story.publishable:
+        raise UnfinishedDeckError(f"the reviewer refused slides {review.dropped}. {story.missing}")
     if not story.closed:
-        log.warning("agent.run.not_closed", last_words=session.last_words[-500:])
-    return session
+        log.warning("agent.run.not_closed", trouble=author.trouble, answer=author.answer[-500:])
+    return author, review
 
 
 async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dict[str, Any]:
@@ -145,6 +102,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
     pending = pending_batches(manifest)
 
     story = Storyline(due, coverage, query_results)
+    budget_usd = settings.agent_max_budget_usd * due.budget
     options = build_agent_options(
         settings,
         system_prompt=build_system_prompt(
@@ -152,10 +110,10 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
         ),
         server=build_story_server(story),
         max_turns=settings.agent_max_turns,
-        max_budget_usd=settings.agent_max_budget_usd * due.budget,
+        max_budget_usd=budget_usd,
         unattended=True,
         allowed_tools=STORY_TOOLS,
-        before_stopping=finish_first(story),
+        before_stopping=stop_unless(lambda: story.missing),
     )
     log.info(
         "agent.run.start",
@@ -166,26 +124,33 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
         provider=settings.agent_provider,
         dry_run=dry_run,
     )
-    session = await _write_story(story, options, settings.agent_model)
+    author, review = await _write_and_review(story, options, settings, budget_usd * BUDGET_SHARE)
 
-    deck = story.deck(corrections=[corrections_page(batch, coverage) for batch in pending])
+    deck = story.deck(
+        corrections=[corrections_page(batch, coverage) for batch in pending],
+        review=review.in_words(),
+    )
     # Read again: this run took minutes, and another one may have published.
     stem = reserve_stem(today, store.load_manifest())
     query_log = get_query_log()
+    costs = [cost for cost in (author.cost_usd, review.cost_usd) if cost is not None]
     facts = {
         "edition": due.name,
         "mode": mode,
         "period": f"{coverage.latest_month:%Y-%m}",
         "loaded_on": coverage.loaded_on.isoformat(),
-        "model": session.model,
-        "cost_usd": session.cost_usd,
+        "model": author.model,
+        "cost_usd": round(sum(costs), 4) if costs else None,
         "queries_run": len(query_log),
+        "reviewed": bool(review.rounds),
+        "review_findings": review.findings,
+        "slides_dropped": len(review.dropped),
     }
     files = write_edition(
         _REPORTS_DIR / "dry-run" if dry_run else _REPORTS_DIR,
         stem,
         deck=deck,
-        record=story.record(deck),
+        record={**story.record(deck), "review": review.record()},
         report=render_report(stem, write_deck(deck), facts),
         queries=render_queries_appendix(stem, query_log),
         log_lines=get_run_log_lines(),

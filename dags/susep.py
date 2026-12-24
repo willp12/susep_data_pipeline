@@ -179,8 +179,9 @@ with DAG(
 
     # Mirrors the two insights.yml steps in one container: build the dbt
     # glossary manifest, then run the agent (publishes to GCS + e-mails the
-    # report). The agent is the platform's heaviest consumer (~1 GB peak) —
-    # 1500m keeps its mem_limit honest on the 4 GB VM.
+    # report). This is the platform's heaviest consumer: ~1 GB with one Claude
+    # Code process, and now there are two (author and reviewer) plus LibreOffice.
+    # 2g keeps its mem_limit honest on the 4 GB VM.
     run_insights = DockerOperator(
         task_id="run_insights",
         command=(
@@ -188,7 +189,7 @@ with DAG(
             '&& uv run python -m src.agent.main"'
         ),
         environment=INSIGHTS_ENV,
-        mem_limit="1500m",
+        mem_limit="2g",
         execution_timeout=timedelta(minutes=60),
         **COMMON,
     )

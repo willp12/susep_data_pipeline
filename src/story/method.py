@@ -13,9 +13,13 @@ _MOST_ROWS = 14
 
 
 def method_page(
-    pages: Mapping[int, Page], results: Mapping[int, Result], coverage: Coverage
+    pages: Mapping[int, Page],
+    results: Mapping[int, Result],
+    coverage: Coverage,
+    review: str = "",
 ) -> ContentSlide:
-    """``pages`` maps the number printed on each slide to its content."""
+    """``pages`` maps the number printed on each slide to its content; ``review``
+    says how the deck was reviewed."""
     used: dict[int, list[int]] = {}
     for number, page in pages.items():
         for query in page.queries:
@@ -42,7 +46,7 @@ def method_page(
                 ),
             ),
         ),
-        panel=Panel(title="Definições", items=_definitions(coverage)),
+        panel=Panel(title="Definições", items=_definitions(coverage, review)),
     )
 
 
@@ -64,9 +68,11 @@ def _rows(
     return tuple(rows)
 
 
-def _definitions(coverage: Coverage) -> tuple[PanelItem, ...]:
+def _definitions(coverage: Coverage, review: str) -> tuple[PanelItem, ...]:
     month = month_name(coverage.latest_month)
+    reviewed = (PanelItem(heading="Revisão independente", text=review),) if review else ()
     return (
+        *reviewed,
         PanelItem(
             heading="Prêmio emitido",
             text="Prêmio de seguros mais prêmio em regime de capitalização.",

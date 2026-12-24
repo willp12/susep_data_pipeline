@@ -9,7 +9,7 @@ import src.agent.story_tools as story_tools
 from src.agent.tools.bq_query import QueryTooExpensiveError
 from src.story.edition import SHORT
 from src.story.storyline import Storyline
-from tests.story._data import COVERAGE, closing, slide
+from tests.story._data import COVERAGE, slide
 
 
 def _result(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -50,7 +50,7 @@ def test_a_query_answers_with_a_table_and_keeps_its_rows(
     accepted, text = _call(tools["run_sql"].handler, sql="SELECT 1", purpose="Prêmio por linha")
     assert accepted
     assert text == (
-        "query_no 1: 1 rows, 3.0 MiB\nlinha | premio | cresc\nAutomóvel | 64123456789 | 0.08823"
+        "query_no 1, 3.0 MiB\n1 rows\nlinha | premio | cresc\nAutomóvel | 64123456789 | 0.08823"
     )
     result = story_tools.query_results()[1]
     assert result.purpose == "Prêmio por linha"
@@ -63,8 +63,8 @@ def test_a_long_result_shows_both_ends(
     monkeypatch.setattr(sdk_tools, "run_sql", lambda sql: _result([{"n": n} for n in range(200)]))
     _, text = _call(tools["run_sql"].handler, sql="SELECT 1", purpose="x")
     lines = text.splitlines()
-    assert lines[2] == "0"
-    assert lines[41:44] == [
+    assert lines[3] == "0"
+    assert lines[42:45] == [
         "39",
         "... 150 rows not shown; charts and references can still use them ...",
         "190",
@@ -105,20 +105,19 @@ def test_descriptions_fit_in_what_claude_code_shows(tools: dict[str, Any]) -> No
 
 def test_an_agent_that_stops_early_is_sent_back_twice() -> None:
     story = Storyline(SHORT, COVERAGE, dict)
-    check = story_tools.finish_first(story)
+    check = story_tools.stop_unless(lambda: story.missing)
 
     def stop() -> Any:
         return asyncio.run(check({}, None, {"signal": None}))  # type: ignore[arg-type]
 
-    first = stop()
-    assert first["decision"] == "block"
-    assert "0 accepted; this edition takes 2 to 3" in first["reason"]
-    assert stop()["decision"] == "block"
-    assert stop() == {}  # it had its chances
+    for _turn in range(2):  # each message gets its own chances
+        first = stop()
+        assert first["decision"] == "block"
+        assert "0 accepted; this edition takes 2 to 3" in first["reason"]
+        assert stop()["decision"] == "block"
+        assert stop() == {}
 
 
-def test_an_agent_that_closed_the_deck_can_stop(monkeypatch: pytest.MonkeyPatch) -> None:
-    story = Storyline(SHORT, COVERAGE, dict)
-    monkeypatch.setattr(Storyline, "closed", True)
-    assert asyncio.run(story_tools.finish_first(story)({}, None, {"signal": None})) == {}  # type: ignore[arg-type]
-    assert closing()["questions"]
+def test_an_agent_that_finished_can_stop() -> None:
+    check = story_tools.stop_unless(lambda: None)
+    assert asyncio.run(check({}, None, {"signal": None})) == {}  # type: ignore[arg-type]
