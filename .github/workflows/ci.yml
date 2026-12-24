@@ -14,7 +14,7 @@ env:
 jobs:
   lint-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20 # usually 2; a slow Ubuntu mirror can take 9 to serve LibreOffice
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
