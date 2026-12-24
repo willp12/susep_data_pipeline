@@ -377,7 +377,8 @@ susep-ses-pipeline/
 ├── infra/                        # Terraform (datasets, buckets, SAs, IAM, WIF)
 ├── scripts/
 │   ├── bootstrap/                # provisionamento residual (APIs + ingestion_log)
-│   └── backfill_reports_to_gcs.py
+│   ├── backfill_reports_to_gcs.py
+│   └── deck_font_widths.py       # regenera as larguras com que o motor de slides mede texto
 ├── src/
 │   ├── main.py                   # entrypoint da pipeline de ingestão
 │   ├── config.py                 # carrega env vars
@@ -387,6 +388,7 @@ susep-ses-pipeline/
 │   ├── loaders/                  # GCS → BigQuery (load_table_from_uri)
 │   ├── state/                    # ingestion_log, versão dos marts
 │   ├── agent/                    # agente de insights (tools, glossário, histórico, prompt)
+│   ├── deck/                     # motor de slides: spec do deck → .pptx editável → PDF
 │   └── chat/                     # chat analítico multi-turn (CLI + Streamlit)
 ├── dbt/
 │   ├── models/                   # staging (view) + marts (fct_seguros + dims)

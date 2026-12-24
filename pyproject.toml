@@ -33,6 +33,9 @@ agent = [
     "claude-agent-sdk>=0.2.205",
     "markdown>=3.10.2",
     "nh3>=0.2",
+    "pillow>=13.0.0",
+    "pypdfium2>=5.16",
+    "python-pptx>=1.0.2",
 ]
 ui = [
     "streamlit>=1.58.0",
@@ -55,6 +58,8 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "S", "RUF"]
 ignore = ["S101"]  # assert in tests is fine
+# The Portuguese text uses real minus signs and dashes.
+allowed-confusables = ["−", "–", "×"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "D"]
@@ -69,6 +74,11 @@ warn_unused_ignores = true
 warn_return_any = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
+
+# python-pptx is only partly annotated, and its hints reject valid calls.
+[[tool.mypy.overrides]]
+module = "pptx.*"
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
