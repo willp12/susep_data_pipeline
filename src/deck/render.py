@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -13,27 +14,30 @@ import pypdfium2 as pdfium
 _WINDOWS_SOFFICE = Path(r"C:\Program Files\LibreOffice\program\soffice.com")
 
 # A throwaway profile per run, for two reasons: two conversions never fight over
-# the same lock, and the settings below don't depend on the machine. The locale
-# gives the axis its decimal comma. The font pair is for Linux, where Georgia
-# isn't available: Caladea is a free serif a little narrower than Georgia, so
-# whatever the engine measured still fits. Arial needs no pair: every system
-# maps it to Liberation Sans, which has the same widths.
-_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+# the same lock, and these settings don't depend on the machine. The locale gives
+# the axis its decimal comma.
+_SETTINGS = """<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry"
  xmlns:xs="http://www.w3.org/2001/XMLSchema"
  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <item oor:path="/org.openoffice.Setup/L10N">
  <prop oor:name="ooSetupSystemLocale" oor:op="fuse"><value>pt-BR</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Font/Substitution">
+{fonts}</oor:items>
+"""
+
+# Linux has no Georgia. Caladea is a free serif a little narrower, so whatever the
+# engine measured still fits. "Always" is what makes the pair count: without it
+# LibreOffice skips the entry and takes the font that fontconfig suggests. Arial
+# needs no pair, because every system maps it to Liberation Sans, of equal widths.
+_LINUX_FONTS = """<item oor:path="/org.openoffice.Office.Common/Font/Substitution">
  <prop oor:name="Replacement" oor:op="fuse"><value>true</value></prop></item>
 <item oor:path="/org.openoffice.Office.Common/Font/Substitution/FontPairs">
  <node oor:name="_0" oor:op="replace">
-  <prop oor:name="Always" oor:op="fuse"><value>false</value></prop>
+  <prop oor:name="Always" oor:op="fuse"><value>true</value></prop>
   <prop oor:name="OnScreenOnly" oor:op="fuse"><value>false</value></prop>
   <prop oor:name="ReplaceFont" oor:op="fuse"><value>Georgia</value></prop>
   <prop oor:name="SubstituteFont" oor:op="fuse"><value>Caladea</value></prop>
  </node></item>
-</oor:items>
 """
 
 
@@ -61,7 +65,8 @@ def to_pdf(pptx: Path, *, timeout: float = 180) -> Path:
     with tempfile.TemporaryDirectory(prefix="deck-", ignore_cleanup_errors=True) as profile:
         settings = Path(profile, "user", "registrymodifications.xcu")
         settings.parent.mkdir()
-        settings.write_text(_PROFILE, encoding="utf-8")
+        fonts = _LINUX_FONTS if sys.platform == "linux" else ""
+        settings.write_text(_SETTINGS.format(fonts=fonts), encoding="utf-8")
         command = [
             soffice,
             f"-env:UserInstallation={Path(profile).resolve().as_uri()}",

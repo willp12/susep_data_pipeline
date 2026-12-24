@@ -22,7 +22,15 @@ def _has_libreoffice() -> bool:
     return True
 
 
-@pytest.mark.skipif(not _has_libreoffice(), reason="LibreOffice isn't installed")
+needs_libreoffice = pytest.mark.skipif(not _has_libreoffice(), reason="LibreOffice isn't installed")
+
+
+def _fonts(pdf: Path) -> set[str]:
+    names = re.findall(rb"/FontName\s*/[A-Z]{6}\+([A-Za-z]+)", pdf.read_bytes())
+    return {name.decode() for name in names}
+
+
+@needs_libreoffice
 def test_the_deck_becomes_a_pdf_with_the_right_fonts(tmp_path: Path) -> None:
     spec = sample_deck()
     source = tmp_path / "deck.pptx"
@@ -36,16 +44,26 @@ def test_the_deck_becomes_a_pdf_with_the_right_fonts(tmp_path: Path) -> None:
     assert "49,1%" in texts[2]
     assert "50%" in texts[2]  # an axis tick, which LibreOffice formats itself
 
-    fonts = set(re.findall(rb"/FontName\s*/[A-Z]{6}\+([A-Za-z]+)", pdf.read_bytes()))
-    titles, body = (
-        fonts & {b"Georgia", b"Caladea"},
-        fonts & {b"Arial", b"ArialMT", b"LiberationSans"},
-    )
-    assert titles and body
+    fonts = _fonts(pdf)
+    titles = fonts & {"Georgia", "Caladea"}
+    body = fonts & {"Arial", "ArialMT", "LiberationSans"}
+    assert titles and body, fonts
     assert fonts == titles | body  # anything else is a fallback with other widths
 
     images = to_images(pdf, tmp_path / "pages")
     assert len(images) == len(spec.slides)
+
+
+@needs_libreoffice
+def test_linux_prints_the_titles_in_caladea(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Desktops have Georgia, so this runs the Linux settings everywhere."""
+    monkeypatch.setattr(render.sys, "platform", "linux")
+    source = tmp_path / "deck.pptx"
+    build_deck(sample_deck(), source)
+    fonts = _fonts(to_pdf(source))
+    assert "Caladea" in fonts and "Georgia" not in fonts, fonts
 
 
 def test_a_missing_libreoffice_is_explained(monkeypatch: pytest.MonkeyPatch) -> None:
