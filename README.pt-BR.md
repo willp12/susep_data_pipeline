@@ -186,8 +186,8 @@ não-interativamente, setar `BOOTSTRAP_ASSUME_YES=1`.
 Um agente (Claude Agent SDK) que lê as tabelas do BigQuery e gera um relatório
 semanal de insights de negócio. Os artefatos vão pro **bucket GCS de reports**
 (análise, apêndice de queries e run log) e o report chega por **e-mail** pra
-revisão humana. Roda semanalmente via GitHub Actions (Opus; a base SUSEP
-atualiza ~mensalmente, então cadência diária só re-analisava dado parado);
+revisão humana. Roda semanalmente via GitHub Actions (Claude Opus 5.6; a base
+SUSEP atualiza ~mensalmente, então cadência diária só re-analisava dado parado);
 nada é commitado no repo.
 
 ### Como funciona
@@ -257,10 +257,10 @@ está publicado).
 
 ```bash
 # Pré-requisitos: ANTHROPIC_API_KEY (ou CLAUDE_CODE_OAUTH_TOKEN, ver abaixo)
-# no .env, CLI do Claude Code instalada e o bucket de reports criado
-npm install -g @anthropic-ai/claude-code
+# no .env e o bucket de reports criado. O CLI do Claude Code vem com o SDK.
 uv run dbt parse --project-dir dbt --profiles-dir dbt   # gera o glossário
-uv run python -m src.agent.main   # publica no GCS + cópia scratch em reports/
+uv run python -m src.agent.main --dry-run   # só escreve em reports/dry-run/
+uv run python -m src.agent.main             # publica no GCS e envia o e-mail
 ```
 
 ## Chat analítico
@@ -321,8 +321,10 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
 ### Em produção (GitHub Actions)
 
 - **`insights.yml`** — `schedule` **semanal** (segundas 14:00 UTC, ~2h depois
-  do ingest) + `workflow_dispatch`. Roda com `AGENT_MODEL=opus` e budget de
-  US$ 1,25/run (o default local segue sonnet/0,75). Autentica no GCP
+  do ingest) + `workflow_dispatch`. Roda com `AGENT_MODEL=claude-opus-5-6`,
+  `AGENT_EFFORT=high` e budget de US$ 1,25/run (o default local segue
+  sonnet/0,75). O modelo é fixado pelo ID completo, e o CLI do Claude Code pelo
+  `uv.lock`, porque vem dentro do pacote do Agent SDK. Autentica no GCP
   via Workload Identity Federation (SA `bq-agent-readonly`: leitura no BQ +
   `objectAdmin` no bucket de reports), roda o agente, **publica no GCS** e envia
   o e-mail. Nada é commitado no repo; as cópias scratch viram artifact do

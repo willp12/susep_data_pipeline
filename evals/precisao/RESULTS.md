@@ -102,6 +102,32 @@ Como cada run chegou à resposta:
 | C | 15 | 0 | 0 | 0 |
 | D | 0 | 12 | 3 | 0 |
 
+## Rodada de 24/12/2026: Opus 5.6 no mart
+
+Antes de trocar o modelo da produção, o braço C rodou de novo: mesmas perguntas,
+15 runs com `claude-opus-5-6`, esforço `high` e o Claude Code 2.1.358 (SDK
+0.2.205). A base já era outra, a carga de 15/12/2026, com 25 cargas acumuladas, e
+o gabarito foi recalculado sobre ela (mart e bronze bateram no centavo).
+
+| | Opus 4.7, 22/09 | Opus 5.6, 24/12 |
+| --- | --- | --- |
+| Acerto | 15/15 | 15/15 |
+| Custo por resposta certa | US$ 0,037 | US$ 0,038 |
+| Tokens por resposta certa | 19.122 | 16.210 |
+| Turnos por run | 3,5 | 4,3 |
+| Tempo por run | 17 s | 14 s |
+
+- **É um teste de piso.** O C já acertava tudo com o 4.7, então a rodada mostra que
+  a troca não piora a leitura do mart, não que o 5.6 lê melhor.
+- **O cache mudou de preço sem avisar.** Em conta por assinatura, o CLI novo grava
+  o cache de prompt com validade de 1 hora, que custa 2 vezes a entrada; o de 5
+  minutos custa 1,25 vez. Um run de teste da q1 no padrão novo custou US$ 0,083;
+  com `FORCE_PROMPT_CACHING_5M=1`, a média da mesma pergunta foi US$ 0,035. O
+  report semanal e este experimento passaram a pedir o cache curto.
+- **O CLI traz plugins próprios.** A mensagem de init agora lista 7 plugins
+  embutidos no binário (`path: builtin`), presentes em qualquer instalação. A
+  checagem de isolamento passou a acusar só os de fora; nos 15 runs, nenhum.
+
 ## Auditoria
 
 - 60 de 60 runs terminaram com `success`, todos com resposta pela saída

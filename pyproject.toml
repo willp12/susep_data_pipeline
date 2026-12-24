@@ -30,7 +30,7 @@ dev = [
 # worker doesn't pull the Claude SDK. google-cloud-bigquery is already a
 # core dependency, so the BQ tools work without this group installed.
 agent = [
-    "claude-agent-sdk>=0.1",
+    "claude-agent-sdk>=0.2.205",
     "markdown>=3.10.2",
     "nh3>=0.2",
 ]

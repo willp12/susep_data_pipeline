@@ -5,18 +5,21 @@ pass, and publishes the artifacts (analysis, SQL appendix, run log) to the GCS
 reports bucket — the source of truth. Local copies under `reports/` are scratch
 only (salvage if the upload fails).
 
-Run locally (needs an agent provider in .env — ANTHROPIC_API_KEY,
-CLAUDE_CODE_OAUTH_TOKEN, or AGENT_PROVIDER=local — plus the `claude` CLI):
+Run locally (needs an agent provider in .env: ANTHROPIC_API_KEY,
+CLAUDE_CODE_OAUTH_TOKEN or AGENT_PROVIDER=local; the Agent SDK ships its own
+Claude Code CLI, so nothing else has to be installed):
 
-    uv run python -m src.agent.main
+    uv run python -m src.agent.main             # publishes and e-mails
+    uv run python -m src.agent.main --dry-run   # only writes reports/dry-run/
 
-Guardrails: a default-deny tool gate (only the read-only BQ tools may run), a
-turn cap and a USD budget cap — both from config — on top of the per-query byte
-cap already enforced in run_sql.
+Guardrails: an isolated session with a default-deny tool gate (see
+``options``), a turn cap and a USD budget cap (both from config), on top of the
+per-query byte cap already enforced in run_sql.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import sys
 from collections.abc import AsyncIterator
@@ -25,35 +28,25 @@ from pathlib import Path
 from typing import Any
 
 import structlog
-from claude_agent_sdk import (
-    AssistantMessage,
-    ClaudeAgentOptions,
-    ResultMessage,
-    TextBlock,
-    query,
-)
+from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, query
 
 from src.agent.emailer import send_report
 from src.agent.glossary import build_glossary
 from src.agent.history import build_history_digest, next_mode
-from src.agent.providers import provider_env, require_provider_credentials
+from src.agent.options import build_agent_options
+from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore, publish_run, queries_path, reserve_stem
 from src.agent.queries import render_queries_appendix, write_queries_appendix
 from src.agent.report import extract_body, render_report, write_local_copy
 from src.agent.runlog import collector, get_run_log_lines
-from src.agent.sdk_tools import (
-    ALLOWED_TOOLS,
-    SERVER_NAME,
-    build_bq_server,
-    get_query_log,
-    tool_gate,
-)
+from src.agent.sdk_tools import build_bq_server, get_query_log
 from src.config import get_settings
 
 log = structlog.get_logger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SYSTEM_PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "system.md"
+_DRY_RUN_DIR = _REPO_ROOT / "reports" / "dry-run"
 
 _USER_PROMPT = (
     "Gere o relatório de insights de hoje sobre os dados SUSEP SES. "
@@ -103,8 +96,12 @@ def _build_system_prompt(store: ReportStore) -> str:
     )
 
 
-async def run_agent() -> dict[str, Any]:
-    """Drive one agent pass and write the report. Returns run metadata."""
+async def run_agent(*, dry_run: bool = False) -> dict[str, Any]:
+    """Drive one agent pass and write the report. Returns run metadata.
+
+    With ``dry_run`` the run still reads the bucket (history, mode) but stops
+    after the local copies: nothing is published and no e-mail goes out.
+    """
     settings = get_settings()
     require_provider_credentials(settings)
     if not settings.gcp_project_id:
@@ -113,23 +110,13 @@ async def run_agent() -> dict[str, Any]:
     report_date = datetime.now(UTC).date()
     store = ReportStore()
 
-    options = ClaudeAgentOptions(
-        model=settings.agent_model,
+    options = build_agent_options(
+        settings,
         system_prompt=_build_system_prompt(store),
-        mcp_servers={SERVER_NAME: build_bq_server()},
-        allowed_tools=ALLOWED_TOOLS,
-        can_use_tool=tool_gate,
-        permission_mode="default",
+        server=build_bq_server(),
         max_turns=settings.agent_max_turns,
-        # Local runs cost nothing and report no usage — a USD cap would be
-        # meaningless there; max_turns is the guardrail that still applies.
-        max_budget_usd=(
-            settings.agent_max_budget_usd if settings.agent_provider == "anthropic" else None
-        ),
-        env=provider_env(settings),
-        cwd=str(_REPO_ROOT),
-        # Don't inherit the repo's CLAUDE.md / settings into the agent run.
-        setting_sources=None,
+        max_budget_usd=settings.agent_max_budget_usd,
+        unattended=True,
     )
 
     text_parts: list[str] = []
@@ -139,7 +126,9 @@ async def run_agent() -> dict[str, Any]:
     log.info(
         "agent.run.start",
         model=settings.agent_model,
+        effort=options.effort,
         provider=settings.agent_provider,
+        dry_run=dry_run,
     )
     async for message in query(prompt=_prompt_stream(), options=options):
         if isinstance(message, AssistantMessage):
@@ -178,9 +167,19 @@ async def run_agent() -> dict[str, Any]:
     queries_text = render_queries_appendix(stem, query_log) if query_log else None
 
     # Local scratch copies first, so a failed upload never loses the run.
-    local_path = write_local_copy(rendered, stem)
+    local_dir = _DRY_RUN_DIR if dry_run else None
+    local_path = write_local_copy(rendered, stem, reports_dir=local_dir)
     if queries_text:
-        write_queries_appendix(queries_text, stem)
+        write_queries_appendix(queries_text, stem, reports_dir=local_dir)
+
+    if dry_run:
+        return {
+            "dry_run": True,
+            "local_path": str(local_path),
+            "queries_run": len(query_log),
+            "cost_usd": cost_usd,
+            "model": model_used,
+        }
 
     entry = publish_run(
         store,
@@ -225,7 +224,14 @@ async def run_agent() -> dict[str, Any]:
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Gera o report de insights da SUSEP.")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="gera só as cópias locais em reports/dry-run/: não publica nem envia e-mail",
+    )
+    args = parser.parse_args(argv)
     structlog.configure(
         processors=[
             structlog.processors.add_log_level,
@@ -235,7 +241,7 @@ def main() -> int:
         ]
     )
     try:
-        result = asyncio.run(run_agent())
+        result = asyncio.run(run_agent(dry_run=args.dry_run))
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

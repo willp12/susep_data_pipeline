@@ -64,14 +64,8 @@ jobs:
       - name: Install dependencies
         run: uv sync --group agent
 
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "24"
-
-      - name: Install Claude Code CLI (required by the Agent SDK)
-        run: npm install -g @anthropic-ai/claude-code@2.1.201 # pin; bump periodically
-
+      # No Node and no npm: the Agent SDK runs the native Claude Code CLI that
+      # ships inside its wheel, so uv.lock is what pins the CLI version.
       - name: Build dbt glossary (manifest.json)
         run: uv run dbt parse --project-dir dbt --profiles-dir dbt
 
@@ -83,11 +77,12 @@ jobs:
           # fallback while the token secret is absent (empty = ignored).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          # Weekly cadence buys a stronger model: Opus (~1.67x Sonnet pricing,
-          # ~US$1/run) at ~4 runs/month is ~4x cheaper than daily Sonnet was.
-          # CI-only override — the local default stays sonnet/0.75 for cheap
+          # Weekly cadence buys a stronger model. The full ID (not the "opus"
+          # alias) keeps an SDK bump from changing the model on its own.
+          # CI-only override: the local default stays sonnet/0.75 for cheap
           # test runs (see src/config.py).
-          AGENT_MODEL: opus
+          AGENT_MODEL: claude-opus-5-6
+          AGENT_EFFORT: high
           AGENT_MAX_BUDGET_USD: "1.25"
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}

@@ -191,8 +191,8 @@ removed). For non-interactive runs, set `BOOTSTRAP_ASSUME_YES=1`.
 An agent (Claude Agent SDK) that reads the BigQuery tables and writes a weekly
 business-insights report. The artifacts go to the **GCS reports bucket**
 (analysis, query appendix and run log) and the report lands in your **inbox**
-for human review. It runs weekly on GitHub Actions (Opus; the SUSEP dataset
-updates ~monthly, so a daily cadence would just re-analyse stale data);
+for human review. It runs weekly on GitHub Actions (Claude Opus 5.6; the SUSEP
+dataset updates ~monthly, so a daily cadence would just re-analyse stale data);
 nothing is committed to the repo.
 
 ### How it works
@@ -264,10 +264,10 @@ fails the run (the report is already published).
 
 ```bash
 # Prerequisites: ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN, see below)
-# in .env, the Claude Code CLI installed and the reports bucket created
-npm install -g @anthropic-ai/claude-code
+# in .env and the reports bucket created. The Claude Code CLI comes with the SDK.
 uv run dbt parse --project-dir dbt --profiles-dir dbt   # builds the glossary
-uv run python -m src.agent.main   # publishes to GCS + scratch copy in reports/
+uv run python -m src.agent.main --dry-run   # only writes reports/dry-run/
+uv run python -m src.agent.main             # publishes to GCS and sends the e-mail
 ```
 
 ## Analyst chat
@@ -332,8 +332,10 @@ key required:
 ### In production (GitHub Actions)
 
 - **`insights.yml`** — **weekly** `schedule` (Mondays 14:00 UTC, ~2 h after
-  the ingest) + `workflow_dispatch`. Runs with `AGENT_MODEL=opus` and a
-  US$ 1.25/run budget (the local default stays sonnet/0.75). Authenticates to
+  the ingest) + `workflow_dispatch`. Runs with `AGENT_MODEL=claude-opus-5-6`,
+  `AGENT_EFFORT=high` and a US$ 1.25/run budget (the local default stays
+  sonnet/0.75). The model is pinned by its full ID, and the Claude Code CLI by
+  `uv.lock`, since it ships inside the Agent SDK wheel. Authenticates to
   GCP via Workload Identity Federation (SA `bq-agent-readonly`: BigQuery read
   + `objectAdmin` on the reports bucket), runs the agent, **publishes to GCS**
   and sends the e-mail. Nothing is committed to the repo; the scratch copies

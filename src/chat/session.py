@@ -23,7 +23,6 @@ from typing import Any
 import structlog
 from claude_agent_sdk import (
     AssistantMessage,
-    ClaudeAgentOptions,
     ClaudeSDKClient,
     ResultMessage,
     TextBlock,
@@ -32,14 +31,14 @@ from claude_agent_sdk import (
 
 from src.agent.glossary import build_glossary
 from src.agent.history import build_history_digest
-from src.agent.providers import provider_env, require_provider_credentials
+from src.agent.options import build_agent_options
+from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore
-from src.agent.sdk_tools import ALLOWED_TOOLS, SERVER_NAME, build_bq_server, tool_gate
+from src.agent.sdk_tools import build_bq_server
 from src.config import Settings, get_settings
 
 log = structlog.get_logger(__name__)
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "chat.md"
 
 
@@ -118,25 +117,13 @@ class ChatSession:
         require_provider_credentials(self._settings)
         store = store or ReportStore()
 
-        options = ClaudeAgentOptions(
-            model=self._settings.agent_model,
+        # The USD cap covers the WHOLE conversation, not one question.
+        options = build_agent_options(
+            self._settings,
             system_prompt=build_chat_system_prompt(store),
-            mcp_servers={SERVER_NAME: build_bq_server()},
-            allowed_tools=ALLOWED_TOOLS,
-            can_use_tool=tool_gate,
-            permission_mode="default",
+            server=build_bq_server(),
             max_turns=self._settings.chat_max_turns,
-            # Local runs cost nothing and report no usage; for the API the cap
-            # covers the WHOLE conversation, not one question.
-            max_budget_usd=(
-                self._settings.chat_max_budget_usd
-                if self._settings.agent_provider == "anthropic"
-                else None
-            ),
-            env=provider_env(self._settings),
-            cwd=str(_REPO_ROOT),
-            # Don't inherit the repo's CLAUDE.md / settings into the session.
-            setting_sources=None,
+            max_budget_usd=self._settings.chat_max_budget_usd,
         )
         self._client = ClaudeSDKClient(options)
         self.total_cost_usd = 0.0

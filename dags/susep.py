@@ -95,20 +95,16 @@ PIPELINE_ENV = {
 
 # Same env as the insights.yml job: the subscription OAuth token wins over the
 # API key when set (empty = ignored, src/config.py handles the fallback);
-# Opus + US$1.25 budget mirrors the CI-only override (local default stays
-# sonnet/0.75 for cheap test runs).
+# model, effort and the US$1.25 budget mirror the CI-only override (local
+# default stays sonnet/0.75 for cheap test runs).
 INSIGHTS_ENV = {
     "GCP_PROJECT_ID": PROJECT_ID,
     "GCP_BQ_LOCATION": "US",
     "CLAUDE_CODE_OAUTH_TOKEN": "{{ var.value.claude_code_oauth_token }}",
     "ANTHROPIC_API_KEY": "{{ var.value.anthropic_api_key }}",
-    "AGENT_MODEL": "opus",
+    "AGENT_MODEL": "claude-opus-5-6",
+    "AGENT_EFFORT": "high",
     "AGENT_MAX_BUDGET_USD": "1.25",
-    # The agent spawns the Node `claude` CLI, and V8 sizes its default heap
-    # from HOST RAM (4 GB), not the container's cgroup cap — bound it so a
-    # heap spike hits a clean JS OOM instead of tripping mem_limit as an
-    # opaque exit 137 that gets retried twice to no avail.
-    "NODE_OPTIONS": "--max-old-space-size=768",
     "BREVO_API_KEY": "{{ var.value.brevo_api_key }}",
     "REPORT_EMAIL_TO": "{{ var.value.get('report_email_to', '') }}",
     "REPORT_EMAIL_FROM": "{{ var.value.get('report_email_from', '') }}",
