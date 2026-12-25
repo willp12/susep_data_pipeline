@@ -11,7 +11,8 @@ title = "Correção: {editions} edições leram fusões como crescimento ou erra
 note = "Pro forma: o grupo atual aplicado a toda a série, com as carteiras migradas somadas à sucessora."
 method = """
 Cada comparação foi refeita com premio_emitido por pro_forma_group em fct_seguros, na mesma janela \
-da edição original (HDI/Yelum: premio_direto, como na edição). Kovr: desp_com dividida por \
+da edição original (HDI/Yelum: premio_direto, como na edição, com a carteira de automóvel da Sompo \
+até mar/23, antes de ela ir para a HDI). Kovr: desp_com dividida por \
 premio_ganho, em vez de premio_emitido, no ramo 0977, 12 meses até out/26. Vida Individual: \
 desp_com dividida por premio_ganho mais premio_emitido_cap, em vez de só premio_ganho, no ramo \
 1391, em 2023 e em jan-fev/26; o quadro 2 da SUSEP não tem prêmio ganho no regime de \
@@ -63,8 +64,8 @@ editions = ["2026-06-09", "2026-06-21", "2026-06-22", "2026-08-31"]
 [[batch.items]]
 topic = "HDI/Yelum, Automóvel"
 said = "+171% de 2023 a 2025"
-shown = "+2%, para R$ 10,2 bi"
-why = "A Liberty, hoje Yelum, entrou na conta em fev/24"
+shown = "−2%, para R$ 10,2 bi"
+why = "Em 2023 faltaram a Liberty, hoje Yelum, e a carteira da Sompo"
 editions = ["2026-05-25_2", "2026-06-14"]
 
 [[batch.items]]
