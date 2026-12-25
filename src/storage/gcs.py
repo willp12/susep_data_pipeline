@@ -50,3 +50,12 @@ def download_file(gcs_uri: str, dest: Path) -> None:
     log.info("gcs.download.start", uri=gcs_uri, dest=str(dest))
     _client().bucket(bucket).blob(key).download_to_filename(str(dest))
     log.info("gcs.download.ok", uri=gcs_uri, bytes=dest.stat().st_size)
+
+
+def newest_object(bucket: str, prefix: str) -> str | None:
+    """gs:// URI of the last object under ``prefix``, or None if there is none.
+
+    The keys of this project start with the date, so the last by name is the newest.
+    """
+    names = [blob.name for blob in _client().list_blobs(bucket, prefix=prefix)]
+    return f"gs://{bucket}/{max(names)}" if names else None

@@ -22,7 +22,7 @@ CUTOVER: remove `schedule:` from ingest.yml and insights.yml in this repo
 
 Parity with the workflows, step by step, on the same image:
   run_pipeline  = `uv run python -m src.main` (ingest.yml: scrape -> Tier-1
-                  hash pre-check -> download/bronze/load only on change ->
+                  hash pre-check -> download/bronze/load of what is behind ->
                   dbt build; e-mails the "new period ingested" notice itself)
   insights_gate = ShortCircuitOperator on params.insights (see above); a
                   skipped gate is the expected weekly outcome during the

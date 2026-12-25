@@ -3,7 +3,8 @@ name: ingest
 # Weekly check for a new SUSEP SES dump, with end-to-end ingestion when one
 # lands. The pipeline is idempotent and cheap to no-op: it scrapes the landing
 # page, skips the ~500 MB download when the generation timestamp is unchanged
-# (Tier-1 pre-check), and only runs bronze → load → dbt build on a real change.
+# (Tier-1 pre-check), and only runs bronze → load → dbt build on a real change:
+# in the dump, in the dbt project or in the tables the pipeline loads.
 #
 # On a new period it triggers the insights workflow (which regenerates and
 # e-mails the report); a short "new period ingested" notice is e-mailed by the

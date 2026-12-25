@@ -13,6 +13,12 @@ from types import SimpleNamespace
 import pytest
 
 import src.main as m
+from src.bronze.unzip_tables import Refresh
+
+
+@pytest.fixture(autouse=True)
+def _tables_are_current(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m, "refresh_tables", lambda: Refresh([], []))
 
 
 def test_run_short_circuits_on_no_change(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -45,6 +51,21 @@ def test_run_rebuilds_marts_when_dbt_changed_without_new_data(
     assert calls == ["dbt"]
 
 
+def test_run_rebuilds_marts_when_a_table_was_behind(monkeypatch: pytest.MonkeyPatch) -> None:
+    # As in the first run after a table joins the pipeline: SUSEP has nothing
+    # new, and the dbt project may have been built already.
+    calls: list[str] = []
+    monkeypatch.setattr(
+        m, "run_raw_ingest", lambda: {"status": "no_change", "period": "202602", "gcs_uri": ""}
+    )
+    monkeypatch.setattr(m, "marts_are_current", lambda dbt_dir: True)
+    monkeypatch.setattr(m, "refresh_tables", lambda: Refresh(["ses_uf"], []))
+    monkeypatch.setattr(m, "_run_dbt_build", lambda: calls.append("dbt"))
+
+    assert m.run()["status"] == "no_change"
+    assert calls == ["dbt"]
+
+
 def test_run_full_pipeline_on_ingested(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(
@@ -56,11 +77,33 @@ def test_run_full_pipeline_on_ingested(monkeypatch: pytest.MonkeyPatch) -> None:
         m, "run_bronze_build", lambda uri: calls.append("bronze") or {"bronze_gcs_uri": "gs://b/p"}
     )
     monkeypatch.setattr(m, "run_bronze_load", lambda uri: calls.append("load") or {})
+    monkeypatch.setattr(
+        m, "refresh_tables", lambda: calls.append("tables") or Refresh(["ses_uf"], [])
+    )
     monkeypatch.setattr(m, "_run_dbt_build", lambda: calls.append("dbt"))
 
     outcome = m.run()
     assert outcome == {"status": "ingested", "period": "202603"}
-    assert calls == ["bronze", "load", "dbt"]
+    assert calls == ["bronze", "load", "tables", "dbt"]
+
+
+def test_a_table_that_fails_does_not_hold_back_the_marts_but_fails_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        m,
+        "run_raw_ingest",
+        lambda: {"status": "ingested", "period": "202603", "gcs_uri": "gs://b/raw/x.zip"},
+    )
+    monkeypatch.setattr(m, "run_bronze_build", lambda uri: {"bronze_gcs_uri": "gs://b/p"})
+    monkeypatch.setattr(m, "run_bronze_load", lambda uri: {})
+    monkeypatch.setattr(m, "refresh_tables", lambda: Refresh(["ses_cias"], ["ses_uf"]))
+    monkeypatch.setattr(m, "_run_dbt_build", lambda: calls.append("dbt"))
+
+    with pytest.raises(RuntimeError, match="ses_uf"):
+        m.run()
+    assert calls == ["dbt"]
 
 
 @pytest.mark.parametrize(("returncode", "stamped"), [(0, True), (1, False)])

@@ -10,11 +10,14 @@ Orchestration is deliberately a flat `run()` function rather than a DAG
 library — we have five steps in a fixed linear order, and a DAG would just
 add a dependency without buying anything.
 
-Short-circuit: if `run_raw_ingest()` returns status='no_change', bronze and
-the load don't run — the last successful load already represents the current
+Short-circuit: if `run_raw_ingest()` returns status='no_change', the fact table
+isn't loaded again — the last successful load already represents the current
 SUSEP data. dbt still runs in that case when the dbt project changed since the
 last build, so a merged change to a model or a seed reaches the marts within a
 week instead of waiting for the next dump (see ``src/state/marts_build.py``).
+It also runs when one of the other tables of the zip wasn't up to date (see
+``src/bronze/unzip_tables.py``), which is how a table added to the pipeline gets
+its data without waiting either.
 
 dbt is invoked via subprocess (not the programmatic Python API) because
 ``dbt-core``'s Python interface is not a stable public contract, whereas
@@ -33,6 +36,7 @@ from pathlib import Path
 import structlog
 
 from src.agent.emailer import send_ingest_notification
+from src.bronze.unzip_tables import refresh_tables
 from src.bronze.unzip_to_parquet import run_bronze_build
 from src.config import get_settings
 from src.ingestion.downloader import run_raw_ingest
@@ -87,8 +91,8 @@ def run() -> dict[str, str]:
     """Execute the full pipeline once. Returns {status, period}.
 
     ``status`` is 'no_change' (nothing new on SUSEP; the marts are rebuilt only
-    if the dbt project changed) or 'ingested' (a new dump went through bronze →
-    load → dbt build).
+    if the dbt project changed or a table was behind) or 'ingested' (a new dump
+    went through bronze → load → dbt build).
     """
     _configure_logging()
     log.info("main.start")
@@ -97,23 +101,27 @@ def run() -> dict[str, str]:
     log.info("main.raw.done", **raw)
     outcome = {"status": raw["status"], "period": raw.get("period", "")}
 
-    if raw["status"] == "no_change":
-        if marts_are_current(_DBT_DIR):
-            log.info("main.short_circuit", reason="SUSEP zip unchanged since last ingest")
-        else:
-            log.info("main.marts.rebuild", reason="dbt project changed since the last build")
-            _run_dbt_build()
-        return outcome
+    new_dump = raw["status"] == "ingested"
+    if new_dump:
+        bronze = run_bronze_build(raw["gcs_uri"])
+        log.info("main.bronze.done", **bronze)
 
-    bronze = run_bronze_build(raw["gcs_uri"])
-    log.info("main.bronze.done", **bronze)
+        bronze_uri = bronze["bronze_gcs_uri"]
+        assert isinstance(bronze_uri, str)  # narrow dict[str, str|int] for mypy
+        load = run_bronze_load(bronze_uri)
+        log.info("main.load.done", **load)
 
-    bronze_uri = bronze["bronze_gcs_uri"]
-    assert isinstance(bronze_uri, str)  # narrow dict[str, str|int] for mypy
-    load = run_bronze_load(bronze_uri)
-    log.info("main.load.done", **load)
+    tables = refresh_tables()
+    log.info("main.tables.done", loaded=tables.loaded, failed=tables.failed)
 
-    _run_dbt_build()
+    if new_dump or tables.loaded or not marts_are_current(_DBT_DIR):
+        _run_dbt_build()
+    else:
+        log.info("main.short_circuit", reason="nothing new on SUSEP nor in the dbt project")
+
+    if tables.failed:
+        # Only now: the marts above don't wait for these, they keep the last good load.
+        raise RuntimeError(f"tables not loaded from the newest zip: {', '.join(tables.failed)}")
 
     log.info("main.ok")
     return outcome
