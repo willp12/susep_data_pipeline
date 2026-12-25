@@ -16,6 +16,7 @@ from src.deck.theme import Color
 from src.story.formats import write_value
 from src.story.results import Result, month_name
 from src.story.slides import Coverage, Page, trace
+from src.story.text import listed
 
 # The rule itself is in the mart; a test keeps these words in step with it.
 _NOTE = (
@@ -66,7 +67,7 @@ def _title(alerts: Result, month: str) -> str:
     if not lines:
         return f"Nenhuma linha está fora do padrão em {month}"
     if len(lines) > 1:
-        named = f": {', '.join(lines[:-1])} e {lines[-1]}" if len(lines) <= _MOST_NAMES else ""
+        named = f": {listed(lines)}" if len(lines) <= _MOST_NAMES else ""
         return f"{len(lines)} linhas estão fora do padrão em {month}{named}"
     now, normal = _in_words(alerts.rows[0])
     who = f"A linha {lines[0]} está"

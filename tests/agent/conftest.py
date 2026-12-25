@@ -67,5 +67,5 @@ def harness(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Harness:
     monkeypatch.setattr(main, "ReportStore", lambda: harness.store)
     monkeypatch.setattr(main, "read_coverage", lambda: COVERAGE)
     monkeypatch.setattr(main, "_REPORTS_DIR", tmp_path)
-    monkeypatch.setattr(main, "send_report", lambda **mail: harness.emails.append(mail) or "sent")
+    monkeypatch.setattr(main, "send_report", lambda *mail: harness.emails.append(mail) or "sent")
     return harness

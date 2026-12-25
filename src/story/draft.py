@@ -216,7 +216,8 @@ class BlockDraft(Model):
     number: str = Field(description='a single figure, e.g. "{q3[last].bruta:pct1}"')
     heading: str = Field(description="what the figure is and why it matters, in one sentence")
     text: str = Field(description="the cause or the consequence, in one or two sentences")
-    color: Tone = "primary"
+    # The other tones are too light for text on white.
+    color: Literal["primary", "alert", "deep"] = "primary"
 
 
 class CoverDraft(_FromQuery):
@@ -227,8 +228,16 @@ class CoverDraft(_FromQuery):
 
 
 class ClosingDraft(Model):
-    title: str = Field(description="the message of the whole deck, up to 2 lines")
-    blocks: tuple[BlockDraft, ...] = Field(min_length=2, max_length=4)
+    """The executive summary. It also goes out alone, as the e-mail that many readers stop at,
+    so it has to make sense without the slides."""
+
+    title: str = Field(
+        description="the message of the whole deck, up to 2 lines; also the subject of the "
+        "e-mail, so what matters comes first"
+    )
+    blocks: tuple[BlockDraft, ...] = Field(
+        min_length=3, max_length=3, description="the most important first"
+    )
     note: str = ""
     checks: tuple[Check, ...] = Field(min_length=1, max_length=8)
     cover: CoverDraft
@@ -289,6 +298,8 @@ def _type_name(annotation: Any, pending: list[Any], seen: set[Any]) -> str:
 def _limits(metadata: list[Any]) -> str:
     low = next((m.min_length for m in metadata if isinstance(m, MinLen)), None)
     high = next((m.max_length for m in metadata if isinstance(m, MaxLen)), None)
+    if high is not None and low == high:
+        return f"exactly {high}"
     if high is not None:
         return f"{low} to {high}" if low else f"up to {high}"
     floor = next((m.ge for m in metadata if isinstance(m, Ge)), None)

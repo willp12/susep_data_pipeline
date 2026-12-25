@@ -23,3 +23,9 @@ def test_every_type_mentioned_is_defined_once() -> None:
     text = describe(ClosingDraft)
     for name in ("Closing", "Block", "Check", "Cover"):
         assert text.count(f"type {name} = {{") == 1
+
+
+def test_the_closing_says_where_it_goes() -> None:
+    text = describe(ClosingDraft)
+    assert text.startswith("// The executive summary. It also goes out alone, as the e-mail")
+    assert "  blocks: Block[]; // exactly 3; the most important first" in text

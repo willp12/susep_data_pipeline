@@ -22,7 +22,9 @@ and that the text fits. Don't redo that. Look for what code can't see:
   premium), and sums that count something twice.
 - **visual**: look at the image. Names that collide or are cut, figures nobody
   can read, a highlight on the wrong mark, a chart that doesn't prove the title.
-- **linguagem**: a term of art nobody explained, a sentence with two readings.
+- **linguagem**: a term of art nobody explained, a sentence with two readings. The
+  summary also goes out alone, as an e-mail: it has to make sense without the
+  slides.
 
 A slide whose footer says "Corrige a edição de..." goes on record, and later
 editions will repeat it. Settle with a query that the quoted words were wrong.

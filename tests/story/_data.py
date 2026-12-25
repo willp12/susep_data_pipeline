@@ -120,6 +120,11 @@ def closing(**changes: Any) -> dict[str, Any]:
                 "text": "Um ano antes, o avanço era menor.",
                 "color": "alert",
             },
+            {
+                "number": "{q3[Automóvel].premio:bi1}",
+                "heading": "Prêmio de Automóvel",
+                "text": "É a segunda maior linha de Danos e Pessoas.",
+            },
         ],
         "checks": [{"claim": "parou de crescer", "test": "q1.var < 0.005"}],
         "cover": {

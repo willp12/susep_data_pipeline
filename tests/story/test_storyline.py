@@ -11,6 +11,8 @@ from src.story.results import Result
 from src.story.storyline import Storyline, UnfinishedDeckError
 from tests.story._data import COVERAGE, PULSE, RESULTS, chart_slide, closing, slide
 
+_BLOCKS = closing()["blocks"]
+
 
 @pytest.fixture
 def story() -> Storyline:
@@ -86,6 +88,9 @@ def test_closing_needs_enough_slides(story: Storyline) -> None:
         ({"cover": {"query": 2, "column": "bruta", "caption": "x"}}, "needs 6 or more"),
         ({"cover": {"query": 4, "column": "marca", "caption": "x"}}, "needs 6 or more"),
         ({"title": "O mercado caiu 2%"}, "typed by hand"),
+        ({"blocks": _BLOCKS[:2]}, "blocks: Tuple should have at least 3 items"),
+        ({"blocks": [*_BLOCKS, _BLOCKS[0]]}, "blocks: Tuple should have at most 3 items"),
+        ({"blocks": [*_BLOCKS[:2], {**_BLOCKS[2], "color": "amber"}]}, "blocks.2.color"),
     ],
 )
 def test_a_bad_closing_is_explained(

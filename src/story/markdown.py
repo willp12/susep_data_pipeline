@@ -1,4 +1,4 @@
-"""The deck as text: what the chat, the history and the e-mail read."""
+"""The deck as text: what the next runs, the reviewer and the chat read."""
 
 from __future__ import annotations
 
@@ -26,11 +26,8 @@ from src.deck.spec import (
 _Rows = list[list[str]]
 
 
-def write_deck(deck: Deck, *, data: bool = True) -> str:
-    """The summary, then one section per page, under the number printed on it.
-
-    ``data`` adds the figures of each chart.
-    """
+def write_deck(deck: Deck) -> str:
+    """The summary, then one section per page, under the number printed on it."""
     parts = []
     for page, slide in enumerate(deck.slides, start=1):
         match slide:
@@ -39,12 +36,12 @@ def write_deck(deck: Deck, *, data: bool = True) -> str:
             case SummarySlide():
                 parts.append(f"## Sumário executivo\n\n{write_summary(slide)}\n\n## Páginas")
             case ContentSlide():
-                parts.append(f"### {page}. {slide.title}\n\n{write_content(slide, data=data)}")
+                parts.append(f"### {page}. {slide.title}\n\n{write_content(slide)}")
     return "\n\n".join(parts)
 
 
 def write_page(slide: ContentSlide | SummarySlide, *, data: bool = True) -> str:
-    """One page on its own, as its reader will see it."""
+    """One page on its own. ``data`` adds the figures of each chart."""
     if isinstance(slide, SummarySlide):
         return write_summary(slide)
     return f"**{slide.title}**\n\n{write_content(slide, data=data)}"

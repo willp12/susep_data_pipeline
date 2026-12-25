@@ -49,6 +49,7 @@ from src.agent.story_tools import STORY_TOOLS, build_story_server, query_results
 from src.config import Settings, get_settings
 from src.story.corrections import corrections_page, pending_batches, render_corrections
 from src.story.edition import EDITIONS, FULL, plan_edition
+from src.story.mail import write_mail
 from src.story.markdown import write_deck
 from src.story.pulse import pulse_page
 from src.story.storyline import Storyline, UnfinishedDeckError
@@ -89,7 +90,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
 
     ``edition`` is "completa" or "curta"; by default, whatever is due today.
     With ``dry_run`` the run still reads the bucket (history, mode) but stops
-    after the local copies: nothing is published and no e-mail goes out.
+    after the local copies, the e-mail among them: nothing is published or sent.
     """
     settings = get_settings()
     require_provider_credentials(settings)
@@ -173,8 +174,11 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
         log_lines=get_run_log_lines(),
     )
     outcome = {**facts, "files": [str(file) for file in files.values()]}
+    attached = [files[key] for key in ("pdf_path", "pptx_path", "queries_path") if key in files]
     if dry_run:
-        return {"dry_run": True, **outcome}
+        email = files["report_path"].with_suffix(".html")
+        email.write_text(write_mail(story, deck, today, attached).html, encoding="utf-8")
+        return {"dry_run": True, **outcome, "email": str(email)}
 
     entry = publish_run(
         store,
@@ -192,11 +196,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
 
     # Best-effort by design: the edition is already published, so a failed or
     # unconfigured send must not fail the run.
-    email_status = send_report(
-        stem=stem,
-        body=write_deck(deck, data=False),
-        files=[files[key] for key in ("pdf_path", "pptx_path", "queries_path") if key in files],
-    )
+    email_status = send_report(write_mail(story, deck, today, attached), attached)
     return {
         "bucket": store.bucket_name,
         "report_path": entry["report_path"],

@@ -310,8 +310,13 @@ uv run python scripts/backfill_reports_to_gcs.py   # idempotent
 ### E-mail delivery
 
 After publishing to GCS, the run e-mails the edition through
-[Brevo](https://www.brevo.com)'s transactional API: the text version as the HTML
-body, with the PDF, the PowerPoint and the query appendix attached.
+[Brevo](https://www.brevo.com)'s transactional API. The e-mail
+(`src/story/mail.py`) is the executive summary of the deck: the main message in
+the subject, then three figures, each with its message, all of them already
+tested and reviewed as page 2. Below come the alert of the pulse, the
+corrections, if any, and what is attached: the PDF, the PowerPoint and the SQL.
+It fits phones, and Outlook, which draws mail with Word.
+
 Configured via env — `BREVO_API_KEY` (Brevo > SMTP & API > API keys),
 `REPORT_EMAIL_FROM` (a sender **verified** in Brevo, under Senders & IPs) and
 `REPORT_EMAIL_TO` (accepts a comma-separated list). If any of them is missing
@@ -325,7 +330,7 @@ fails the run (the report is already published).
 # in .env and the reports bucket created. The Claude Code CLI comes with the SDK.
 # LibreOffice is only needed for the PDF; without it the deck is still made.
 uv run dbt parse --project-dir dbt --profiles-dir dbt   # builds the glossary
-uv run python -m src.agent.main --dry-run   # only writes reports/dry-run/
+uv run python -m src.agent.main --dry-run   # only writes reports/dry-run/, e-mail included
 uv run python -m src.agent.main             # publishes to GCS and sends the e-mail
 uv run python -m src.agent.main --edition completa   # instead of what is due today
 ```

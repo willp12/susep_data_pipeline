@@ -75,11 +75,16 @@ def xml_slot(color: Color) -> str:
     return str(SLOT[color].xml_value)
 
 
+def web(color: Color) -> str:
+    """A colour in the original palette, for HTML, e.g. ``#007A99``."""
+    slot = {"tx1": "dk1", "tx2": "dk2", "bg1": "lt1", "bg2": "lt2"}.get(xml_slot(color))
+    return f"#{PALETTE[slot or xml_slot(color)]}"
+
+
 def rgb(color: Color) -> tuple[float, float, float]:
     """Red, green and blue of a colour in the original palette, from 0 to 1."""
-    slot = {"tx1": "dk1", "tx2": "dk2", "bg1": "lt1", "bg2": "lt2"}.get(xml_slot(color))
-    value = PALETTE[slot or xml_slot(color)]
-    return int(value[:2], 16) / 255, int(value[2:4], 16) / 255, int(value[4:], 16) / 255
+    value = web(color)
+    return int(value[1:3], 16) / 255, int(value[3:5], 16) / 255, int(value[5:], 16) / 255
 
 
 def text_on(fill: Color) -> Color:

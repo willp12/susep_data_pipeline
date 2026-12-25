@@ -6,9 +6,11 @@ import asyncio
 import json
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import src.agent.main as main
+from src.story.mail import Mail
 from tests.agent._fakes import FakeStore, Script, Tools, Turn
 from tests.story._data import chart_slide, closing, slide
 
@@ -99,7 +101,7 @@ class Harness:
 
     def __init__(self) -> None:
         self.store = FakeStore()
-        self.emails: list[dict[str, Any]] = []
+        self.emails: list[tuple[Mail, list[Path]]] = []
         self.author = Script(whole_deck, cost_usd=0.5)
         self.reviewer = Script(finds({}), cost_usd=0.2)
 

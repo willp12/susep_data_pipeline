@@ -190,6 +190,12 @@ class Storyline:
         return list(self._closing[1].questions) if self._closing else []
 
     @property
+    def asides(self) -> dict[int, Page]:
+        """Pages the summary may not mention, by number: corrections and what code wrote."""
+        code = len(self._pages) + 3  # after the cover, the summary and the agent's slides
+        return {n: page for n, page in self._numbered().items() if n >= code or page.corrects}
+
+    @property
     def retractions(self) -> list[dict[str, str]]:
         """What this edition corrects in earlier ones, for the manifest."""
         return [

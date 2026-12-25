@@ -47,13 +47,10 @@ def test_an_edition_is_published_and_emailed(harness: Harness) -> None:
         f"logs/{stem[:4]}/{stem}.jsonl",
     }
 
-    (email,) = harness.emails
-    assert [file.name for file in email["files"]] == [
-        f"{stem}.pdf",
-        f"{stem}.pptx",
-        f"{stem}.sql.md",
-    ]
-    assert "O mercado parou de crescer" in email["body"]
+    ((mail, attached),) = harness.emails
+    assert [file.name for file in attached] == [f"{stem}.pdf", f"{stem}.pptx", f"{stem}.sql.md"]
+    assert mail.subject.startswith("SUSEP out/26: O mercado parou de crescer")
+    assert "- Página 5: A linha Crédito está fora do padrão" in mail.text
     assert result["email_status"] == "sent"
 
 
@@ -142,6 +139,7 @@ def test_dry_run_only_writes_local_files(harness: Harness, tmp_path: Path) -> No
     names = {Path(file).suffix for file in result["files"]}
     assert names == {".md", ".json", ".jsonl", ".pptx", ".pdf"}
     assert all(Path(file).parent == tmp_path / "dry-run" for file in result["files"])
+    assert "O mercado parou de crescer" in Path(result["email"]).read_text(encoding="utf-8")
 
 
 def test_nothing_goes_out_twice_on_the_same_day(harness: Harness) -> None:
@@ -197,7 +195,7 @@ def test_a_missing_pdf_does_not_stop_the_edition(
     entry = harness.entry
     assert entry["pdf_path"] is None
     assert entry["pptx_path"] in harness.store.objects
-    assert [file.suffix for file in harness.emails[0]["files"]] == [".pptx", ".md"]
+    assert [file.suffix for file in harness.emails[0][1]] == [".pptx", ".md"]
 
 
 def test_main_passes_its_flags(monkeypatch: pytest.MonkeyPatch) -> None:

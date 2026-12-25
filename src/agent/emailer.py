@@ -1,8 +1,8 @@
-"""E-mail delivery of the weekly report (Brevo transactional API).
+"""E-mail delivery (Brevo transactional API).
 
-The e-mail is the human review channel now that reports go straight to GCS
-instead of a PR: the text of the deck in the body, with the PDF, the PowerPoint
-and the SQL appendix attached.
+``src.story.mail`` writes the e-mail of an edition; this module only sends it,
+with its files. The ingestion uses it too, without the libraries that draw the
+deck, so nothing here may import them.
 
 Delivery is best-effort by design: the report is already published when we get
 here, so a failed/unconfigured send logs loudly but never fails the run.
@@ -15,12 +15,15 @@ from __future__ import annotations
 import base64
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
 
 from src.config import Settings, get_settings
+
+if TYPE_CHECKING:
+    from src.story.mail import Mail
 
 log = structlog.get_logger(__name__)
 
@@ -29,24 +32,6 @@ _BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 
 def is_configured(settings: Settings) -> bool:
     return bool(settings.brevo_api_key and settings.report_email_to and settings.report_email_from)
-
-
-def render_html(body: str, stem: str) -> str:
-    # Imported lazily so the ingestion pipeline (which only sends the plain
-    # text notice) doesn't need the agent group's markdown/nh3 dependencies.
-    import markdown
-    import nh3
-
-    # The body is model-generated: sanitise the rendered HTML so injected markup
-    # (script, event handlers, javascript: links) can't reach the reader's mail
-    # client or the GCS-served copy. nh3 keeps safe formatting — headings,
-    # tables, code, links — and drops everything else.
-    inner = nh3.clean(markdown.markdown(body, extensions=["tables", "fenced_code"]))
-    return (
-        '<html><body style="font-family: sans-serif; max-width: 720px;">'
-        f"<h1>Insights SUSEP SES — {stem}</h1>{inner}"
-        "</body></html>"
-    )
 
 
 def _recipients(to: str) -> list[dict[str, str]]:
@@ -62,28 +47,20 @@ def _attachment(file: Path) -> dict[str, str]:
     return {"name": name, "content": base64.b64encode(file.read_bytes()).decode("ascii")}
 
 
-def build_payload(
-    *,
-    stem: str,
-    body: str,
-    files: Sequence[Path],
-    sender: str,
-    to: str,
-) -> dict[str, Any]:
+def build_payload(mail: Mail, files: Sequence[Path], *, sender: str, to: str) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "sender": {"email": sender, "name": "SUSEP Insights"},
         "to": _recipients(to),
-        "subject": f"Insights SUSEP SES — {stem}",
-        "htmlContent": render_html(body, stem),
-        # Plain-text fallback is the raw markdown; the HTML part is preferred.
-        "textContent": body,
+        "subject": mail.subject,
+        "htmlContent": mail.html,
+        "textContent": mail.text,
     }
     if files:  # Brevo rejects an empty array
         payload["attachment"] = [_attachment(file) for file in files]
     return payload
 
 
-def send_report(*, stem: str, body: str, files: Sequence[Path]) -> str:
+def send_report(mail: Mail, files: Sequence[Path]) -> str:
     """Send the report e-mail. Returns 'sent', 'skipped' or 'failed'."""
     settings = get_settings()
     if not is_configured(settings):
@@ -94,11 +71,7 @@ def send_report(*, stem: str, body: str, files: Sequence[Path]) -> str:
         return "skipped"
 
     payload = build_payload(
-        stem=stem,
-        body=body,
-        files=files,
-        sender=settings.report_email_from,
-        to=settings.report_email_to,
+        mail, files, sender=settings.report_email_from, to=settings.report_email_to
     )
     return _deliver(payload, settings)
 

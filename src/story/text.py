@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 
 from src.story.direction import check_verbs
 from src.story.formats import write_value
@@ -50,6 +51,11 @@ def fill(text: str, reader: Reader, where: str) -> str:
             return "?"
 
     return _PLACEHOLDER.sub(replace, text)
+
+
+def listed(names: Sequence[str]) -> str:
+    """As a sentence lists them: "a, b e c"."""
+    return " e ".join(filter(None, [", ".join(names[:-1]), *names[-1:]]))
 
 
 def plain(text: str) -> str:

@@ -305,13 +305,17 @@ uv run python scripts/backfill_reports_to_gcs.py   # idempotente
 ### Entrega por e-mail
 
 Depois de publicar no GCS, o run envia a edição por e-mail via a API
-transacional do [Brevo](https://www.brevo.com): a versão em texto no corpo HTML,
-com o PDF, o PowerPoint e o apêndice de queries anexados. Configuração via
-env — `BREVO_API_KEY` (Brevo > SMTP & API > API keys), `REPORT_EMAIL_FROM`
-(remetente **verificado** no Brevo, em Senders & IPs) e `REPORT_EMAIL_TO`
-(aceita lista separada por vírgula). Se faltar qualquer um, o envio é
-**pulado** com warning; o envio é best-effort e nunca falha o run (o report já
-está publicado).
+transacional do [Brevo](https://www.brevo.com). O e-mail (`src/story/mail.py`) é
+o sumário executivo do deck: a mensagem principal no assunto e três números, cada
+um com a sua mensagem, já testados e revisados como página 2. Abaixo vêm o alerta
+do pulso, as correções, se houver, e o que está em anexo: o PDF, o PowerPoint e o
+SQL. Ele se ajusta ao celular e ao Outlook, que desenha e-mails com o Word.
+
+Configuração via env — `BREVO_API_KEY` (Brevo > SMTP & API > API keys),
+`REPORT_EMAIL_FROM` (remetente **verificado** no Brevo, em Senders & IPs) e
+`REPORT_EMAIL_TO` (aceita lista separada por vírgula). Se faltar qualquer um, o
+envio é **pulado** com warning; o envio é best-effort e nunca falha o run (o
+report já está publicado).
 
 ### Rodar localmente
 
@@ -320,7 +324,7 @@ está publicado).
 # no .env e o bucket de reports criado. O CLI do Claude Code vem com o SDK.
 # O LibreOffice só é necessário para o PDF; sem ele o deck sai do mesmo jeito.
 uv run dbt parse --project-dir dbt --profiles-dir dbt   # gera o glossário
-uv run python -m src.agent.main --dry-run   # só escreve em reports/dry-run/
+uv run python -m src.agent.main --dry-run   # só escreve em reports/dry-run/, inclusive o e-mail
 uv run python -m src.agent.main             # publica no GCS e envia o e-mail
 uv run python -m src.agent.main --edition completa   # em vez da que cabe hoje
 ```
