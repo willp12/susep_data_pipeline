@@ -67,9 +67,6 @@ agg as (
         sum(conveniodpvat)                         as conveniodpvat,
         sum(consorciosefundos)                     as consorciosefundos,
 
-        -- Loss ratio = incurred claims / earned premium. SAFE_DIVIDE guards /0.
-        safe_divide(sum(sinistro_ocorrido), sum(premio_ganho)) as loss_ratio,
-
         max(_ingestion_date)                       as _ingestion_date
 
     from current_snapshot
@@ -78,6 +75,9 @@ agg as (
 
 select
     a.*,
+    -- SUSEP has reported incurred claims only since December 2013. The zeros
+    -- before that aren't a loss ratio of 0%.
+    if(a.periodo_ref >= '2013-12-01', {{ loss_ratio() }}, null) as loss_ratio,
     -- Canonical "prêmio emitido" = premium of the risk regime + premium of the
     -- capitalisation regime (VGBL and life policies that build a reserve).
     -- COALESCE so a row carrying only one segment isn't nulled out. The raw
@@ -92,6 +92,7 @@ select
     c.cnseg_grupo_1,
     c.cnseg_grupo_2,
     coalesce(c.linha, 'Demais linhas') as linha,
+    coalesce(c.segmento, 'Danos')      as segmento,
     e.entity_name,
     ge.economic_group_name,
     coalesce(e.pro_forma_group, a.entity_code) as pro_forma_group
