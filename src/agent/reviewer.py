@@ -73,10 +73,10 @@ class Outcome:
         if not self.findings:
             return f"{read} e não apontou problemas."
         points = "1 ponto" if self.findings == 1 else f"{self.findings} pontos"
-        reply = "corrigiu ou respondeu cada um" if self.answered else "não chegou a responder"
+        reply = "corrigiu ou respondeu cada um" if self.answered else "não respondeu"
         text = f"{read} e levantou {points}. O autor {reply}."
         if out := sum(slide != SUMMARY for slide in self.dropped):
-            left_out = "1 página recusada ficou" if out == 1 else f"{out} páginas recusadas ficaram"
+            left_out = "1 página ficou" if out == 1 else f"{out} páginas ficaram"
             text += f" {left_out} de fora."
         return text
 

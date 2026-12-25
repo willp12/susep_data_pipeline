@@ -31,17 +31,25 @@ models:
       - name: premio_retido
         description: "Retained premium net of reinsurance (BRL)."
       - name: premio_ganho
-        description: "Earned premium (BRL). Denominator of loss_ratio."
+        description: >
+          Earned premium (BRL). Denominator of loss_ratio. The capitalisation
+          regime (VGBL, life with savings) has none: see premio_emitido_cap.
       - name: sinistro_direto
         description: "Direct claims (BRL)."
       - name: sinistro_retido
         description: "Retained claims net of reinsurance (BRL)."
       - name: desp_com
-        description: "Commercialisation expense / commissions (BRL)."
+        description: >
+          Commercialisation expense / commissions (BRL), of both regimes. As a
+          rate, divide it by premio_ganho + premio_emitido_cap: over premio_ganho
+          alone, individual life looks almost three times dearer than it is.
       - name: premio_emitido2
         description: "Raw SUSEP issued-premium field (BRL). Kept for traceability; prefer premio_emitido."
       - name: premio_emitido_cap
-        description: "Issued premium, capitalisation (BRL)."
+        description: >
+          Premium written in the capitalisation regime (BRL): VGBL and the life
+          policies that build a reserve. It has no earned premium. Nothing to do
+          with 'títulos de capitalização', which are not in this table.
       - name: despesa_resseguros
         description: "Reinsurance expense / premium ceded (BRL)."
       - name: sinistro_ocorrido
@@ -49,9 +57,9 @@ models:
       - name: receita_resseguro
         description: "Reinsurance revenue / recoveries (BRL)."
       - name: sinistros_ocorridos_cap
-        description: "Incurred claims, capitalisation (BRL)."
+        description: "Incurred claims of the capitalisation regime (BRL), not in sinistro_ocorrido."
       - name: recuperacao_sinistros_ocorridos_cap
-        description: "Recovered incurred claims, capitalisation (BRL)."
+        description: "Claims of the capitalisation regime recovered from reinsurers (BRL)."
       - name: rvne
         description: "Risks in force not yet issued (BRL)."
       - name: conveniodpvat
@@ -71,8 +79,8 @@ models:
       - name: premio_emitido
         description: >
           Canonical issued premium = premio_de_seguros + premio_emitido_cap
-          (insurance + capitalisation; COALESCE-summed). Use THIS as 'prêmio
-          emitido', not premio_emitido2.
+          (both regimes; COALESCE-summed). Use THIS as 'prêmio emitido', not
+          premio_emitido2.
       - name: cnseg_segmento
         description: >
           CNSeg segment (Danos e Responsabilidades, Coberturas de Pessoas,
@@ -111,7 +119,7 @@ models:
       business, month by month, against what is normal for that line. Grain: one
       row per (linha, indicador, periodo_ref). Every rate covers the 3 months up
       to periodo_ref. A line has rows once it has 24 earlier windows to compare
-      with, and VGBL only has crescimento, because it has no earned premium.
+      with, and VGBL has no sinistralidade, because it has no earned premium.
     data_tests:
       - unique:
           arguments:
@@ -122,8 +130,9 @@ models:
       - name: indicador
         description: >
           sinistralidade (incurred claims / earned premium) | comissao
-          (commission / earned premium) | crescimento (written premium against
-          the same 3 months of the year before).
+          (commission / earned premium plus the written premium of the
+          capitalisation regime) | crescimento (written premium against the same
+          3 months of the year before).
       - name: periodo_ref
         description: "Last of the 3 months (DATE, first day)."
       - name: valor

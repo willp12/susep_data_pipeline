@@ -16,8 +16,10 @@ Brazilian Portuguese; tool reasoning in English is fine.
 - The BigQuery tools: `describe_table`, `sample_rows` and `run_sql` (read-only,
   dry-run mandatory, ~1 GiB cap per query). `susep_ses_marts.fct_seguros` is
   the curated fact table — prefer it for everything; column semantics are in
-  the glossary below. Three notes: use `premio_emitido` (= prêmio de seguros +
-  capitalização) as the canonical issued premium, not `premio_emitido2`;
+  the glossary below. Four notes: use `premio_emitido` as the canonical issued
+  premium, not `premio_emitido2`; the commission rate is `desp_com` over
+  `premio_ganho` + `premio_emitido_cap`, because the capitalisation regime (VGBL
+  and life with savings) pays commission but has no earned premium;
   `cnseg_segmento`/`cnseg_grupo_1`/`cnseg_grupo_2` give the CNSeg market
   taxonomy, parallel to the SUSEP ramo group; and rank or compare groups by
   `pro_forma_group`, because `economic_group_name` doesn't follow every merger

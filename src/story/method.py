@@ -30,7 +30,9 @@ def method_page(
         title=f"Cada número aponta para uma query, e {tested} afirmações passaram por testes "
         "automáticos na geração",
         source=coverage.source(
-            "O SQL completo de cada query está nas anotações do slide correspondente"
+            f"{coverage.insurers} seguradoras com prêmio nos 12 meses até "
+            f"{month_name(coverage.latest_month)}. O SQL completo de cada query está nas "
+            "anotações do slide correspondente"
         ),
         exhibits=(
             Exhibit(
@@ -46,7 +48,7 @@ def method_page(
                 ),
             ),
         ),
-        panel=Panel(title="Definições", items=_definitions(coverage, review)),
+        panel=Panel(title="Definições", items=_definitions(review)),
     )
 
 
@@ -68,8 +70,7 @@ def _rows(
     return tuple(rows)
 
 
-def _definitions(coverage: Coverage, review: str) -> tuple[PanelItem, ...]:
-    month = month_name(coverage.latest_month)
+def _definitions(review: str) -> tuple[PanelItem, ...]:
     reviewed = (PanelItem(heading="Revisão independente", text=review),) if review else ()
     return (
         *reviewed,
@@ -79,11 +80,11 @@ def _definitions(coverage: Coverage, review: str) -> tuple[PanelItem, ...]:
         ),
         PanelItem(heading="Sinistralidade bruta", text="Sinistro ocorrido ÷ prêmio ganho."),
         PanelItem(
-            heading="Pro forma",
-            text="Grupo atual aplicado a toda a série, com carteiras migradas somadas à sucessora.",
+            heading="Comissão",
+            text="Despesa comercial ÷ (prêmio ganho + prêmio em regime de capitalização).",
         ),
         PanelItem(
-            heading="Cobertura",
-            text=f"{coverage.insurers} seguradoras com prêmio nos 12 meses até {month}.",
+            heading="Pro forma",
+            text="Grupo atual aplicado a toda a série, com carteiras migradas somadas à sucessora.",
         ),
     )

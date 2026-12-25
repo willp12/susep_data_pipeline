@@ -78,7 +78,8 @@ agg as (
 
 select
     a.*,
-    -- Canonical "prêmio emitido" = insurance premium + capitalization premium.
+    -- Canonical "prêmio emitido" = premium of the risk regime + premium of the
+    -- capitalisation regime (VGBL and life policies that build a reserve).
     -- COALESCE so a row carrying only one segment isn't nulled out. The raw
     -- SUSEP field premio_emitido2 stays above for traceability.
     coalesce(a.premio_de_seguros, 0) + coalesce(a.premio_emitido_cap, 0) as premio_emitido,

@@ -7,12 +7,15 @@
 
 [[batch]]
 id = "2026-12-fusoes"
-title = "Correção: {editions} edições leram fusões e trocas de código como crescimento ou perda de mercado"
+title = "Correção: {editions} edições leram fusões como crescimento ou erraram a base da comissão"
 note = "Pro forma: o grupo atual aplicado a toda a série, com as carteiras migradas somadas à sucessora."
 method = """
 Cada comparação foi refeita com premio_emitido por pro_forma_group em fct_seguros, na mesma janela \
 da edição original (HDI/Yelum: premio_direto, como na edição). Kovr: desp_com dividida por \
-premio_ganho, em vez de premio_emitido, no ramo 0977, 12 meses até out/26. As fusões estão em \
+premio_ganho, em vez de premio_emitido, no ramo 0977, 12 meses até out/26. Vida Individual: \
+desp_com dividida por premio_ganho mais premio_emitido_cap, em vez de só premio_ganho, no ramo \
+1391, em 2023 e em jan-fev/26; o quadro 2 da SUSEP não tem prêmio ganho no regime de \
+capitalização, e o quadro 8 traz a despesa comercial dos dois regimes juntos. As fusões estão em \
 dim_evento_carteira, com a evidência de cada uma."""
 
 [[batch.items]]
@@ -77,6 +80,13 @@ said = "+134% em 2024"
 shown = "+14%, para R$ 1,0 bi"
 why = "Passou a emitir a carteira da Luizaseg em ago/23"
 editions = ["2026-07-08"]
+
+[[batch.items]]
+topic = "Vida Individual, comissão"
+said = "95% do prêmio, +22 pontos"
+shown = "18%, +3 pontos desde 2023"
+why = "Faltou somar o prêmio do regime de capitalização, 81% do total"
+editions = ["2026-05-22", "2026-05-26", "2026-08-31"]
 
 [[batch.items]]
 topic = "Kovr, Prestamista"
