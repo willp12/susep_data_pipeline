@@ -14,9 +14,10 @@ sources:
     schema: "{{ env_var('GCP_BQ_DATASET_BRONZE', 'susep_ses_bronze') }}"
     description: >
       Raw bronze tables loaded from the SUSEP SES zip. Every business column is
-      STRING (Brazilian decimal format preserved verbatim). One full snapshot is
-      appended per pipeline run, partitioned by _ingestion_date — so analytics
-      MUST filter to the latest _ingestion_date to avoid double-counting.
+      STRING (Brazilian decimal format preserved verbatim). ses_seguros keeps one
+      full snapshot per pipeline run, partitioned by _ingestion_date — so
+      analytics MUST filter to the latest _ingestion_date to avoid
+      double-counting. The other tables hold the latest zip only.
     tables:
       - name: ses_seguros
         description: "Monthly insurance figures per entity/group/branch, raw STRING bronze."
@@ -93,7 +94,7 @@ sources:
           - name: run_timestamp
             description: "UTC timestamp of the run."
 
-      # Dimension/lookup tables loaded by src/bronze/unzip_dims.py (Phase 2).
+      # The rest is loaded by src/bronze/unzip_tables.py. First, the lookups.
       - name: ses_ramos
         description: "Lookup: ramo (line-of-business) code → name. coramo;noramo."
       - name: ses_gruposramos
@@ -102,6 +103,20 @@ sources:
         description: "Lookup: insurer code → name (Coenti;Noenti). Cogrupo/Nogrupo columns are empty in the source."
       - name: ses_grupos_economicos
         description: "Time-varying map damesano;coenti;noenti;cogrupo;nogrupo — economic-group membership and names per month."
+
+      # Then what ses_seguros doesn't tell. Each has a typed view in staging.
+      - name: ses_uf
+        description: "Premium and claims by state (SES_UF2.csv)."
+      - name: ses_solvencia
+        description: "Capital of each company and the minimum required (Ses_pl_margem.csv)."
+      - name: ses_provisoes
+        description: "Technical provisions by insurer and ramo (ses_provramos.csv)."
+      - name: ses_vgbl_resgates
+        description: "Withdrawals from VGBL by insurer (Ses_vgbl_resgates.csv)."
+      - name: ses_vgbl_fundos
+        description: "Balance of the VGBL funds by insurer (Ses_vgbl_fundos.csv)."
+      - name: ses_transferencias
+        description: "Savings that moved between companies, by kind of plan (ses_transferenciasexternas.csv)."
 
 models:
   - name: stg_ses_seguros
@@ -159,3 +174,56 @@ models:
         description: "Pipeline ingestion date. Filter to MAX for the latest snapshot."
       - name: _source_file_name
         description: "Source CSV name inside the SUSEP zip."
+
+  # An amount that br_to_numeric can't read turns into NULL, and a sum would skip
+  # it in silence. Hence the not_null tests: they only warn, so the marts are built.
+  - name: stg_ses_uf
+    description: "Typed view over bronze ses_uf. Use fct_uf, which has the names."
+    columns:
+      - name: premio
+        data_tests: &amount
+          - not_null:
+              config:
+                severity: warn
+      - name: sinistro
+        data_tests: *amount
+
+  - name: stg_ses_solvencia
+    description: "Typed view over bronze ses_solvencia. Use fct_solvencia, which has the names and the ratio."
+    columns:
+      - name: pla
+        data_tests: *amount
+      - name: cmr
+        data_tests: *amount
+
+  - name: stg_ses_provisoes
+    description: "Typed view over bronze ses_provisoes, one column for each provision. Use fct_provisoes unless you need one of them apart."
+    columns:
+      - name: ppng
+        data_tests: *amount
+      - name: psl
+        data_tests: *amount
+      - name: ibnr
+        data_tests: *amount
+      - name: provbenefconceder
+        data_tests: *amount
+
+  - name: stg_ses_vgbl_resgates
+    description: "Typed view over bronze ses_vgbl_resgates, with total and partial withdrawals apart. Otherwise use fct_vgbl."
+    columns:
+      - name: resgate_total
+        data_tests: *amount
+      - name: resgate_parcial
+        data_tests: *amount
+
+  - name: stg_ses_vgbl_fundos
+    description: "Typed view over bronze ses_vgbl_fundos. Use fct_vgbl."
+    columns:
+      - name: saldo
+        data_tests: *amount
+
+  - name: stg_ses_transferencias
+    description: "Typed view over bronze ses_transferencias: tipo is R for money coming in and D for money going out, and plano has VGBL, PGBL and others. For VGBL use fct_vgbl."
+    columns:
+      - name: valor
+        data_tests: *amount

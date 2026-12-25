@@ -53,3 +53,31 @@ unit_tests:
       rows:
         - {entity_code: "D1", periodo_ref: "2025-01-01"}
         - {entity_code: "D2", periodo_ref: null}
+
+  - name: stg_uf_reads_states_in_lower_case
+    description: "The source has a few codes in lower case, which would be states of their own."
+    model: stg_ses_uf
+    given:
+      - input: source('susep_ses_bronze', 'ses_uf')
+        format: sql
+        rows: |
+          select
+              '202604' as damesano, 'E1' as coenti, '0531' as ramos, 'go' as uf,
+              '1500,25' as premio_dir, '-3' as sin_dir
+    expect:
+      rows:
+        - {periodo_ref: "2026-04-01", uf: "GO", entity_code: "E1", branch_code: "0531", premio: 1500.25, sinistro: -3}
+
+  - name: stg_transferencias_reads_types_in_lower_case
+    description: "The same, in the direction of a transfer."
+    model: stg_ses_transferencias
+    given:
+      - input: source('susep_ses_bronze', 'ses_transferencias')
+        format: sql
+        rows: |
+          select
+              '201611' as damesano, 'E1' as coenti, 'VGBL' as tipoplano, 'r' as tipotransf,
+              '204974,34' as valor
+    expect:
+      rows:
+        - {periodo_ref: "2016-11-01", plano: "VGBL", tipo: "R", valor: 204974.34}

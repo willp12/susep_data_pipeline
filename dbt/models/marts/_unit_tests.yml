@@ -10,9 +10,9 @@ version: 2
 #   _ingestion_date are DATE ('YYYY-MM-DD' strings), measures are NUMERIC,
 #   codes are STRING.
 # - Inputs whose columns are newer (dim_entidade, dim_cnseg, fct_seguros,
-#   fct_indicadores and two seeds) use `format: sql`, which needs no
-#   introspection, so these tests also run against a warehouse that doesn't have
-#   the new columns or tables yet.
+#   fct_indicadores, two seeds and the staging of the files beyond ses_seguros)
+#   use `format: sql`, which needs no introspection, so these tests also run
+#   against a warehouse that doesn't have the new columns or tables yet.
 
 unit_tests:
   # ---------------------------------------------------------------- fct_seguros
@@ -554,6 +554,192 @@ unit_tests:
     expect:
       rows:
         - {linha: "Linha", indicador: "crescimento", periodo_ref: "2026-10-01", valor: -0.495, normal: 0.01, impacto: -3030000000, alerta: true, meses_em_alerta: 1, principal_grupo: "B", parte_do_grupo: 1}
+
+  # ------------------------------------------- what the other files of SUSEP tell
+  - name: uf_has_regions_names_and_no_empty_rows
+    description: >
+      One state of each region, the ones people misplace. A row with claims and no
+      premium stays, and so does a reversal; a row of zeros goes. A ramo or an
+      insurer that no lookup has still gets a line and a group, as in fct_seguros.
+    model: fct_uf
+    given:
+      - input: ref('stg_ses_uf')
+        format: sql
+        rows: |
+          select
+              date '2026-01-01' as periodo_ref, uf, entity_code, branch_code,
+              cast(premio as numeric) as premio, cast(sinistro as numeric) as sinistro
+          from unnest([
+              struct('TO' as uf, 'E1' as entity_code, '0531' as branch_code, 100 as premio, 40 as sinistro),
+              ('TO', 'E1', '0531', 10, 0),
+              ('MA', 'E1', '0531', 0, 7),
+              ('DF', 'E1', '0531', -5, 0),
+              ('ES', 'E1', '9999', 3, 0),
+              ('SP', 'E1', '0531', 0, 0)
+          ])
+          union all select date '2014-01-01', 'PR', 'E2', '0531', numeric '2', numeric '1'
+          union all select date '2013-12-01', 'SP', 'E1', '0531', numeric '8', numeric '1'
+      - input: ref('dim_cnseg')
+        format: sql
+        rows: "select '0531' as branch_code, 'Automóvel' as linha, 'Danos' as segmento"
+      - input: ref('dim_ramo')
+        format: sql
+        rows: "select '0531' as branch_code, 'Casco' as branch_name"
+      - input: ref('dim_entidade')
+        format: sql
+        rows: "select 'E1' as entity_code, 'Alfa S.A.' as entity_name, 'Alfa' as pro_forma_group"
+    expect:
+      rows:
+        - {uf: "TO", regiao: "Norte", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio: 110, sinistro: 40}
+        - {uf: "MA", regiao: "Nordeste", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio: 0, sinistro: 7}
+        - {uf: "DF", regiao: "Centro-Oeste", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio: -5, sinistro: 0}
+        - {uf: "ES", regiao: "Sudeste", linha: "Demais linhas", segmento: "Danos", branch_name: null, entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio: 3, sinistro: 0}
+        - {uf: "PR", regiao: "Sul", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", entity_name: null, pro_forma_group: "E2", premio: 2, sinistro: 1}
+
+  - name: solvencia_only_of_who_writes_premium
+    description: >
+      E1's capital comes in two pieces and its premium is of 12 months, not 13 and
+      none after the month. E2 is below the minimum. E3 has no minimum to meet, and
+      E4 stopped writing more than a year ago but still files zeros.
+    model: fct_solvencia
+    given:
+      - input: ref('stg_ses_solvencia')
+        format: sql
+        rows: |
+          select
+              date '2025-12-01' as periodo_ref, entity_code,
+              cast(pla as numeric) as pla, cast(cmr as numeric) as cmr
+          from unnest([
+              struct('E1' as entity_code, 60 as pla, 30 as cmr),
+              ('E1', 40, 20), ('E2', 40, 80), ('E3', 90, 0), ('E4', 90, 30)
+          ])
+          union all select date '2016-12-01', 'E1', numeric '6', numeric '4'
+          union all select date '2016-11-01', 'E1', numeric '1', numeric '1'
+      - input: ref('fct_seguros')
+        format: sql
+        rows: |
+          select date '2025-12-01' as periodo_ref, 'E1' as entity_code, numeric '5' as premio_emitido
+          union all select date '2025-12-01', 'E1', numeric '6'
+          union all select date '2025-01-01', 'E1', numeric '7'
+          union all select date '2024-12-01', 'E1', numeric '1000'
+          union all select date '2025-06-01', 'E2', numeric '3'
+          union all select date '2025-06-01', 'E3', numeric '3'
+          union all select date '2024-12-01', 'E4', numeric '3'
+          union all select date '2025-06-01', 'E4', numeric '0'
+          union all select date '2016-11-01', 'E1', numeric '3'
+      - input: ref('dim_entidade')
+        format: sql
+        rows: "select 'E1' as entity_code, 'Alfa S.A.' as entity_name, 'Alfa' as pro_forma_group"
+    expect:
+      rows:
+        - {periodo_ref: "2016-12-01", entity_code: "E1", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio_12m: 3, pla: 6, cmr: 4, folga: 2, cobertura: 1.5}
+        - {periodo_ref: "2025-12-01", entity_code: "E1", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio_12m: 18, pla: 100, cmr: 50, folga: 50, cobertura: 2}
+        - {periodo_ref: "2025-12-01", entity_code: "E2", entity_name: null, pro_forma_group: "E2", premio_12m: 3, pla: 40, cmr: 80, folga: -40, cobertura: 0.5}
+
+  - name: provisoes_have_four_parts
+    description: >
+      Each provision of the source is a power of 2, so a sum tells which ones are
+      in it. A row stays if any of the parts has an amount, even a negative one, or
+      two that cancel out, as in E2. The row of zeros goes.
+    model: fct_provisoes
+    given:
+      - input: ref('stg_ses_provisoes')
+        format: sql
+        rows: |
+          select
+              periodo_ref, entity_code, branch_code,
+              n * 1 - if(only = 'premios', 9, 0) as ppng, n * 2 as ppngretro, n * 4 as ppngrvne,
+              n * 8 - if(only = 'sinistros', 9, 0) as psl, n * 16 as ibnr, n * 32 as ibner,
+              n * 64 - if(only = 'beneficios', 9, 0) as provbenefconceder, n * 128 as provbenefconcedido,
+              n * 256 as pdr, n * 512 as pcc, n * 1024 as pip, n * 2048 as pda, n * 4096 as pcp,
+              n * 8192 - if(only = 'outras', 9, 0) as outras,
+              n * 16384 - if(only = 'recuperavel', 9, 0) as rec_sinliq, n * 32768 as rec_ibnr, n * 65536 as rec_ibner
+          from unnest([
+              struct(
+                  date '2026-01-01' as periodo_ref, 'E1' as entity_code, '0531' as branch_code,
+                  numeric '1' as n, '' as only
+              ),
+              ('2026-01-01', 'E1', '9999', 1, ''), ('2026-01-01', 'E1', '9999', 1, ''),
+              ('2013-12-01', 'E1', '0531', 1, ''), ('2026-01-01', 'E3', '0531', 0, ''),
+              ('2026-01-01', 'P1', '0531', 0, 'premios'), ('2026-01-01', 'P2', '0531', 0, 'sinistros'),
+              ('2026-01-01', 'P3', '0531', 0, 'beneficios'), ('2026-01-01', 'P4', '0531', 0, 'outras'),
+              ('2014-01-01', 'P5', '0531', 0, 'recuperavel')
+          ])
+          union all
+          select date '2026-01-01', 'E2', '0531', 5, 0, 0, -5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      - input: ref('dim_cnseg')
+        format: sql
+        rows: "select '0531' as branch_code, 'Automóvel' as linha, 'Danos' as segmento"
+      - input: ref('dim_ramo')
+        format: sql
+        rows: "select '0531' as branch_code, 'Casco' as branch_name"
+      - input: ref('dim_entidade')
+        format: sql
+        rows: "select 'E1' as entity_code, 'Alfa S.A.' as entity_name, 'Alfa' as pro_forma_group"
+    expect:
+      rows:
+        - {entity_code: "E1", pro_forma_group: "Alfa", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: 16383, provisao_premios: 7, provisao_sinistros: 56, provisao_beneficios: 192, outras_provisoes: 16128, recuperavel_resseguro: 114688}
+        - {entity_code: "E1", pro_forma_group: "Alfa", linha: "Demais linhas", segmento: "Danos", branch_name: null, provisao_total: 32766, provisao_premios: 14, provisao_sinistros: 112, provisao_beneficios: 384, outras_provisoes: 32256, recuperavel_resseguro: 229376}
+        - {entity_code: "E2", pro_forma_group: "E2", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: 0, provisao_premios: 5, provisao_sinistros: -5, provisao_beneficios: 0, outras_provisoes: 0, recuperavel_resseguro: 0}
+        - {entity_code: "P1", pro_forma_group: "P1", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: -9, provisao_premios: -9, provisao_sinistros: 0, provisao_beneficios: 0, outras_provisoes: 0, recuperavel_resseguro: 0}
+        - {entity_code: "P2", pro_forma_group: "P2", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: -9, provisao_premios: 0, provisao_sinistros: -9, provisao_beneficios: 0, outras_provisoes: 0, recuperavel_resseguro: 0}
+        - {entity_code: "P3", pro_forma_group: "P3", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: -9, provisao_premios: 0, provisao_sinistros: 0, provisao_beneficios: -9, outras_provisoes: 0, recuperavel_resseguro: 0}
+        - {entity_code: "P4", pro_forma_group: "P4", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: -9, provisao_premios: 0, provisao_sinistros: 0, provisao_beneficios: 0, outras_provisoes: -9, recuperavel_resseguro: 0}
+        - {entity_code: "P5", pro_forma_group: "P5", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: 0, provisao_premios: 0, provisao_sinistros: 0, provisao_beneficios: 0, outras_provisoes: 0, recuperavel_resseguro: -9}
+
+  - name: vgbl_follows_the_money
+    description: >
+      Contributions are the premium of the line VGBL alone. Withdrawals come in
+      pieces, each with one of the amounts. Only transfers of VGBL count, by their
+      direction; the odd "P" of the source is neither. E2 to E6 have one amount
+      each, and stay. E7 has a balance of zero, and goes. So does February: only
+      the contributions have it.
+    model: fct_vgbl
+    given:
+      - input: ref('fct_seguros')
+        format: sql
+        rows: |
+          select date '2026-01-01' as periodo_ref, 'E1' as entity_code, 'VGBL' as linha, numeric '100' as premio_emitido
+          union all select date '2026-01-01', 'E1', 'VGBL', numeric '20'
+          union all select date '2026-01-01', 'E1', 'Pessoas Coletivo', numeric '999'
+          union all select date '2013-12-01', 'E1', 'VGBL', numeric '7'
+          union all select date '2026-01-01', 'E3', 'VGBL', numeric '3'
+          union all select date '2026-02-01', 'E1', 'VGBL', numeric '50'
+      - input: ref('stg_ses_vgbl_resgates')
+        format: sql
+        rows: |
+          select
+              date '2026-01-01' as periodo_ref, 'E1' as entity_code,
+              numeric '30' as resgate_total, cast(null as numeric) as resgate_parcial,
+              cast(null as numeric) as pagamento_programado
+          union all select date '2026-01-01', 'E1', null, numeric '15', null
+          union all select date '2026-01-01', 'E1', null, null, numeric '5'
+          union all select date '2026-01-01', 'E4', numeric '2', null, null
+      - input: ref('stg_ses_transferencias')
+        format: sql
+        rows: |
+          select date '2026-01-01' as periodo_ref, 'E1' as entity_code, 'VGBL' as plano, 'D' as tipo, numeric '4' as valor
+          union all select date '2026-01-01', 'E2', 'VGBL', 'R', numeric '4'
+          union all select date '2026-01-01', 'E5', 'VGBL', 'D', numeric '6'
+          union all select date '2026-01-01', 'E1', 'VGBL', 'P', numeric '1'
+          union all select date '2026-01-01', 'E1', 'PGBL', 'R', numeric '500'
+      - input: ref('stg_ses_vgbl_fundos')
+        format: sql
+        rows: |
+          select date '2026-01-01' as periodo_ref, 'E1' as entity_code, numeric '1000' as saldo
+          union all select date '2014-01-01', 'E6', numeric '8'
+          union all select date '2026-01-01', 'E7', numeric '0'
+      - input: ref('dim_entidade')
+        format: sql
+        rows: "select 'E1' as entity_code, 'Alfa S.A.' as entity_name, 'Alfa' as pro_forma_group"
+    expect:
+      rows:
+        - {periodo_ref: "2026-01-01", entity_code: "E1", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", aportes: 120, resgates: 50, captacao_liquida: 70, portabilidade_recebida: 0, portabilidade_cedida: 4, saldo: 1000}
+        - {periodo_ref: "2026-01-01", entity_code: "E2", entity_name: null, pro_forma_group: "E2", aportes: 0, resgates: 0, captacao_liquida: 0, portabilidade_recebida: 4, portabilidade_cedida: 0, saldo: 0}
+        - {periodo_ref: "2026-01-01", entity_code: "E3", entity_name: null, pro_forma_group: "E3", aportes: 3, resgates: 0, captacao_liquida: 3, portabilidade_recebida: 0, portabilidade_cedida: 0, saldo: 0}
+        - {periodo_ref: "2026-01-01", entity_code: "E4", entity_name: null, pro_forma_group: "E4", aportes: 0, resgates: 2, captacao_liquida: -2, portabilidade_recebida: 0, portabilidade_cedida: 0, saldo: 0}
+        - {periodo_ref: "2026-01-01", entity_code: "E5", entity_name: null, pro_forma_group: "E5", aportes: 0, resgates: 0, captacao_liquida: 0, portabilidade_recebida: 0, portabilidade_cedida: 6, saldo: 0}
+        - {periodo_ref: "2014-01-01", entity_code: "E6", entity_name: null, pro_forma_group: "E6", aportes: 0, resgates: 0, captacao_liquida: 0, portabilidade_recebida: 0, portabilidade_cedida: 0, saldo: 8}
 
   # ----------------------------------------------------------------- dimensions
   - name: dim_cnseg_lpads_trims_and_filters_codes

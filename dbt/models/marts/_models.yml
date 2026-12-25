@@ -258,6 +258,160 @@ models:
       - name: parte_do_grupo
         description: "That share. Above 1 when other groups pull the other way."
 
+  - name: fct_uf
+    description: >
+      Direct premium and claims by state, month by month since 2014. Grain: one
+      row per (periodo_ref, uf, branch_code, entity_code). It is the state each
+      insurer declares: SUSEP doesn't say by which rule, and a few file nearly
+      everything in one state (less than 2% of the premium). Take shares inside
+      this table. It has no earned premium, so claims over premium is not the loss
+      ratio: call it "sinistros sobre prêmio", and use 12 months.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t|%t|%t', periodo_ref, uf, branch_code, entity_code)"
+    columns:
+      - name: periodo_ref
+        description: "Competence month (DATE, first day)."
+      - name: uf
+        description: "State, two letters."
+      - name: regiao
+        description: "'Norte', 'Nordeste', 'Centro-Oeste', 'Sudeste' or 'Sul'."
+        data_tests:
+          - not_null
+      - name: segmento
+        description: "As in fct_seguros."
+      - name: linha
+        description: "As in fct_seguros."
+      - name: branch_code
+        description: "Ramo code."
+      - name: branch_name
+        description: "Ramo name."
+      - name: entity_code
+        description: "SUSEP insurer code."
+      - name: entity_name
+        description: "Insurer name."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros."
+      - name: premio
+        description: >
+          Direct premium (BRL) of both regimes: premio_direto + premio_emitido_cap
+          of fct_seguros. In the whole market it is within 1% of premio_emitido;
+          insurer by insurer, coinsurance sets them apart.
+      - name: sinistro
+        description: >
+          Direct claims (BRL), before coinsurance and reinsurance. A year of the
+          market is up to 6% away from sinistro_ocorrido.
+
+  - name: fct_solvencia
+    description: >
+      Capital of each insurer against the regulatory minimum, at the end of each
+      month since December 2016. Grain: one row per (periodo_ref, entity_code), of
+      insurers with premium in the last 12 months. The rule (Resolução CNSP
+      432/2021) asks for pla >= cmr of each company, not of its group. A gap of up
+      to half of cmr calls for a plan when it lasts three months, or is there in
+      June or December, and a larger one for intervention. It is not insolvency:
+      say the month, the ratio and for how long. They are balances: never add
+      months up.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t', periodo_ref, entity_code)"
+    columns:
+      - name: periodo_ref
+        description: "Month (DATE, first day). The amounts are those of its end."
+      - name: entity_code
+        description: "SUSEP insurer code."
+      - name: entity_name
+        description: "Insurer name."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros."
+      - name: premio_12m
+        description: "premio_emitido of the last 12 months (BRL), to tell how much business is behind the ratio."
+      - name: pla
+        description: "Patrimônio líquido ajustado (BRL): equity after the adjustments of the rule."
+      - name: cmr
+        description: "Capital mínimo requerido (BRL): the larger of a fixed base and the capital for the risks taken."
+      - name: folga
+        description: "pla - cmr (BRL). Negative below the minimum."
+      - name: cobertura
+        description: "pla / cmr: 1.84 is 84% above the minimum. For several insurers, divide the sums."
+
+  - name: fct_provisoes
+    description: >
+      Technical provisions, what insurers set aside for what they already owe, at
+      the end of each month since 2014. Grain: one row per (periodo_ref,
+      branch_code, entity_code). They are balances: compare one month with
+      another, never add months up. VGBL is more than 80% of the total, so look at
+      one part, or leave it out.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t|%t', periodo_ref, branch_code, entity_code)"
+    columns:
+      - name: periodo_ref
+        description: "Month (DATE, first day). The amounts are those of its end."
+      - name: segmento
+        description: "As in fct_seguros."
+      - name: linha
+        description: "As in fct_seguros."
+      - name: branch_code
+        description: "Ramo code."
+      - name: branch_name
+        description: "Ramo name."
+      - name: entity_code
+        description: "SUSEP insurer code."
+      - name: entity_name
+        description: "Insurer name."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros."
+      - name: provisao_total
+        description: "Sum of the four parts below (BRL), gross of reinsurance."
+      - name: provisao_premios
+        description: "Premium of the cover still to be given (BRL): PPNG, with the risks in force not yet issued."
+      - name: provisao_sinistros
+        description: "Claims that happened and weren't paid yet (BRL): the ones reported (PSL) and an estimate of the others (IBNR)."
+      - name: provisao_beneficios
+        description: "What VGBL and life with savings owe their clients (BRL): PMBAC and PMBC."
+      - name: outras_provisoes
+        description: "Expenses of claims and benefits (PDR), shortfall of the other provisions (PCC) and the rest (BRL)."
+      - name: recuperavel_resseguro
+        description: "Part of provisao_sinistros to be recovered from reinsurers (BRL). Not deducted from it."
+
+  - name: fct_vgbl
+    description: >
+      The money of VGBL by insurer and month, since 2014: what clients put in, what
+      they take out, what moves between companies and what is there at the end.
+      Grain: one row per (periodo_ref, entity_code), up to the last month that all
+      of its sources have. VGBL only: PGBL is a pension plan, not insurance.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t', periodo_ref, entity_code)"
+    columns:
+      - name: periodo_ref
+        description: "Month (DATE, first day)."
+      - name: entity_code
+        description: "SUSEP insurer code."
+      - name: entity_name
+        description: "Insurer name."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros."
+      - name: aportes
+        description: "Contributions (BRL): premio_emitido of the line VGBL."
+      - name: resgates
+        description: "Withdrawals (BRL): total, partial and scheduled. Transfers to other companies are not in it."
+      - name: captacao_liquida
+        description: "aportes - resgates (BRL). For one insurer, look at the transfers too."
+      - name: portabilidade_recebida
+        description: "Savings that clients brought from other companies (BRL)."
+      - name: portabilidade_cedida
+        description: "Savings that clients took to other companies (BRL). In the whole market the two nearly cancel out."
+      - name: saldo
+        description: >
+          Balance of the funds at the end of the month (BRL): never add months up.
+          What changes in it beyond captacao_liquida and the transfers is yield.
+
   - name: dim_ramo
     description: "Ramo (line of business) code → name. Static lookup."
     columns:
