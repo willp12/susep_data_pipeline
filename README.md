@@ -49,7 +49,7 @@ flowchart LR
 
     subgraph TRA["Transformation<br/>(dbt build)"]
         STG[("staging<br/>stg_ses_seguros")]
-        FCT[("marts<br/>fct_seguros · fct_pulso + dims<br/>official names · CNSeg · premio_emitido")]
+        FCT[("marts<br/>fct_seguros + dims →<br/>fct_indicadores → fct_pulso")]
     end
 
     subgraph SRV["Serving — analytics"]
@@ -82,9 +82,10 @@ flowchart LR
 
 Design points:
 
-- **`fct_seguros` is the contract**: the agent and the chat preferentially read
-  the curated fact table (built-in dedup, official names via the dims,
-  pre-computed metrics).
+- **The marts are the contract**: every metric is defined once, in dbt, and the
+  agent, its reviewer and the chat read it ready in `fct_indicadores`. Behind it
+  is the curated fact table, `fct_seguros` (built-in dedup, official names via
+  the dims).
 - **The GCS bucket is the source of truth for reports** — no reports in git;
   `manifest.json` (titles, open questions, corrections) gives runs cheap memory.
 - **Same core, two modes**: the weekly agent (one-shot) and the chat
@@ -202,10 +203,15 @@ SUSEP publishes about once a month, so there are two editions:
 
 ### How it works
 
-- **Preferred source:** `susep_ses_marts.fct_seguros` — the curated fact table
-  (dedup of the latest snapshot built in, pre-computed metrics such as
-  `loss_ratio`, partitioned by month). The agent may drill down into
-  staging/bronze.
+- **Preferred source:** `susep_ses_marts.fct_indicadores`, with the premium,
+  growth, share, rank, loss ratio (gross and net of reinsurance) and commission
+  of the market and of each segment, line, ramo and group, in windows of 1, 3 and
+  12 months, next to the same window a year before. What each rate means is
+  written once, in `dbt/macros/metrics.sql`. Every cut and window holds the whole
+  market, so `run_sql` refuses a query that doesn't say which one it wants. For
+  the rest, such as one insurer or another window, the agent goes down to
+  `fct_seguros`, the curated fact table (dedup of the latest snapshot built in,
+  partitioned by month), and to staging/bronze.
 - **Deterministic names:** the fct carries `branch_name`, `ramo_group_name`,
   `entity_name` and `economic_group_name` (joins from the `dim_*` tables), so
   the agent never has to guess labels. The dims come from the SES domain
@@ -475,9 +481,9 @@ susep-ses-pipeline/
 │   ├── deck/                     # slide engine: deck spec → editable .pptx → PDF
 │   └── chat/                     # multi-turn analyst chat (CLI + Streamlit)
 ├── dbt/
-│   ├── models/                   # staging (view) + marts (fct_seguros, fct_pulso + dims)
+│   ├── models/                   # staging (view) + marts (fct_seguros, fct_indicadores, fct_pulso + dims)
 │   ├── seeds/                    # CNSeg lines crosswalk, pro forma groups, portfolio events
-│   └── macros/                   # br_to_numeric, generate_schema_name
+│   └── macros/                   # definitions of the metrics, br_to_numeric, generate_schema_name
 ├── reports/                      # local run scratch (source of truth = GCS bucket)
 ├── tests/                        # mirrors src/ (pytest + fakes; no network/creds)
 └── pyproject.toml

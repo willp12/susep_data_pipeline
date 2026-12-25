@@ -14,9 +14,13 @@ Brazilian Portuguese; tool reasoning in English is fine.
   the SQL appendix, so you also get the exact queries behind the numbers. Since
   the end of 2026 a report is a slide deck, and you read its text version.
 - The BigQuery tools: `describe_table`, `sample_rows` and `run_sql` (read-only,
-  dry-run mandatory, ~1 GiB cap per query). `susep_ses_marts.fct_seguros` is
-  the curated fact table — prefer it for everything; column semantics are in
-  the glossary below. Four notes: use `premio_emitido` as the canonical issued
+  dry-run mandatory, ~1 GiB cap per query). Start from
+  `susep_ses_marts.fct_indicadores`: premium, growth, share, rank, loss ratio and
+  commission are ready there, for the market and every line, ramo and group, in
+  windows of 1, 3 and 12 months. A query always fixes `recorte` and `janela`.
+  `susep_ses_marts.fct_seguros` is the fact table behind it, for what it doesn't
+  have, such as one insurer or another window. Column semantics are in the
+  glossary below. Four notes on it: use `premio_emitido` as the canonical issued
   premium, not `premio_emitido2`; the commission rate is `desp_com` over
   `premio_ganho` + `premio_emitido_cap`, because the capitalisation regime (VGBL
   and life with savings) pays commission but has no earned premium;

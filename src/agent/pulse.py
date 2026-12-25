@@ -10,23 +10,16 @@ from src.story.pulse import Pulse
 from src.story.results import Result, month_name
 
 _LINES = """\
-WITH premio AS (
-  SELECT linha,
-         SUM(IF(periodo_ref > '{year_ago}', premio_emitido, 0)) AS atual,
-         SUM(IF(periodo_ref <= '{year_ago}', premio_emitido, 0)) AS antes
-  FROM `{marts}.fct_seguros`
-  WHERE periodo_ref > '{two_years_ago}' AND periodo_ref <= '{month}'
-  GROUP BY linha
-), pulso AS (
+WITH pulso AS (
   SELECT *
   FROM (SELECT linha, indicador, valor, normal, alerta
         FROM `{marts}.fct_pulso` WHERE periodo_ref = '{month}')
   PIVOT (ANY_VALUE(valor) AS valor, ANY_VALUE(normal) AS normal, ANY_VALUE(alerta) AS alerta
          FOR indicador IN ('crescimento', 'sinistralidade', 'comissao'))
 )
-SELECT linha, atual AS premio_12m, SAFE_DIVIDE(atual, antes) - 1 AS variacao_12m,
-       pulso.* EXCEPT (linha)
-FROM premio LEFT JOIN pulso USING (linha)
+SELECT linha, premio_emitido AS premio_12m, crescimento AS variacao_12m, pulso.* EXCEPT (linha)
+FROM `{marts}.fct_indicadores` LEFT JOIN pulso USING (linha)
+WHERE recorte = 'linha' AND janela = 12 AND periodo_ref = '{month}'
 ORDER BY linha = 'Demais linhas', premio_12m DESC"""
 
 _ALERTS = """\
@@ -47,11 +40,6 @@ def read_pulse(latest_month: date) -> Pulse:
 
 
 def _run(template: str, month: date, purpose: str) -> Result:
-    sql = template.format(
-        marts=get_settings().gcp_bq_dataset_marts,
-        month=month,
-        year_ago=month.replace(year=month.year - 1),
-        two_years_ago=month.replace(year=month.year - 2),
-    )
+    sql = template.format(marts=get_settings().gcp_bq_dataset_marts, month=month)
     result = run_logged(sql, purpose)
     return Result(result["query_no"], purpose, sql, result["rows"])

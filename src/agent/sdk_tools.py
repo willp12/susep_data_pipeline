@@ -25,7 +25,7 @@ from claude_agent_sdk import (
 
 from src.agent.history import read_report, search_reports
 from src.agent.tools import describe_table, run_sql, sample_rows, search_news
-from src.agent.tools.bq_query import NonReadOnlyQueryError, QueryTooExpensiveError
+from src.agent.tools.bq_query import RejectedQueryError
 from src.config import get_settings
 
 SERVER_NAME = "bq"
@@ -68,7 +68,7 @@ def run_logged(sql: str, purpose: str = "") -> dict[str, Any]:
     _QUERY_LOG.append(entry)
     try:
         result = run_sql(sql)
-    except (QueryTooExpensiveError, NonReadOnlyQueryError) as exc:
+    except RejectedQueryError as exc:
         entry.status = "rejected"
         entry.error = str(exc)
         raise

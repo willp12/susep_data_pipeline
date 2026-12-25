@@ -47,7 +47,7 @@ flowchart LR
 
     subgraph TRA["Transformação<br/>(dbt build)"]
         STG[("staging<br/>stg_ses_seguros")]
-        FCT[("marts<br/>fct_seguros · fct_pulso + dims<br/>nomes oficiais · CNSeg · premio_emitido")]
+        FCT[("marts<br/>fct_seguros + dims →<br/>fct_indicadores → fct_pulso")]
     end
 
     subgraph SRV["Serving — analytics"]
@@ -80,8 +80,9 @@ flowchart LR
 
 Pontos de desenho:
 
-- **`fct_seguros` é o contrato**: agente e chat leem preferencialmente o fato
-  curado (dedup embutido, nomes oficiais via dims, métricas pré-computadas).
+- **Os marts são o contrato**: cada métrica é definida uma vez, no dbt, e o
+  agente, o revisor e o chat a leem pronta em `fct_indicadores`. Por trás está o
+  fato curado, `fct_seguros` (dedup embutido, nomes oficiais via dims).
 - **O bucket GCS é a fonte de verdade dos reports** — nada de report no git; o
   `manifest.json` (títulos, perguntas em aberto, correções) dá memória barata aos
   runs.
@@ -197,9 +198,15 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
 
 ### Como funciona
 
-- **Fonte preferida:** `susep_ses_marts.fct_seguros` — fato curado (dedup do
-  snapshot mais recente embutido, métricas pré-computadas como `loss_ratio`,
-  particionado por mês). O agente pode descer pro staging/bronze pra drill-down.
+- **Fonte preferida:** `susep_ses_marts.fct_indicadores`, com prêmio,
+  crescimento, participação, posição, sinistralidade (bruta e líquida de
+  resseguro) e comissão do mercado e de cada segmento, linha, ramo e grupo, em
+  janelas de 1, 3 e 12 meses, ao lado da mesma janela um ano antes. O que cada
+  taxa significa está escrito uma vez só, em `dbt/macros/metrics.sql`. Cada
+  recorte e cada janela contém o mercado inteiro, então o `run_sql` recusa a query
+  que não diz qual quer. Para o resto, como uma seguradora ou outra janela, o
+  agente desce para a `fct_seguros`, o fato curado (dedup do snapshot mais recente
+  embutido, particionado por mês), e para staging/bronze.
 - **Nomes determinísticos:** a fct traz `branch_name`, `ramo_group_name`,
   `entity_name` e `economic_group_name` (joins das `dim_*`), pra o agente não
   inferir rótulos. As dims vêm das tabelas de domínio do SES, carregadas por
@@ -463,9 +470,9 @@ susep-ses-pipeline/
 │   ├── deck/                     # motor de slides: spec do deck → .pptx editável → PDF
 │   └── chat/                     # chat analítico multi-turn (CLI + Streamlit)
 ├── dbt/
-│   ├── models/                   # staging (view) + marts (fct_seguros, fct_pulso + dims)
+│   ├── models/                   # staging (view) + marts (fct_seguros, fct_indicadores, fct_pulso + dims)
 │   ├── seeds/                    # de-para de ramos CNSeg, grupos pro forma, eventos de carteira
-│   └── macros/                   # br_to_numeric, generate_schema_name
+│   └── macros/                   # definições das métricas, br_to_numeric, generate_schema_name
 ├── reports/                      # scratch local do run (fonte de verdade = bucket GCS)
 ├── tests/                        # espelha src/ (pytest + fakes; sem rede/creds)
 └── pyproject.toml

@@ -9,30 +9,40 @@ page with the market's pulse, the method page and the PDF.
 
 ## Data you can reach (via the `bq` tools)
 
-- `susep_ses_marts.fct_seguros` is **the curated fact table. Use it for
-  everything.** One row per `(periodo_ref, entity_code, economic_group_code,
-  branch_code)`, already deduped to the latest load, amounts in reais.
-  Partitioned by month on `periodo_ref`, so it's cheap.
+- `susep_ses_marts.fct_indicadores` has the market's indicators ready: premium,
+  growth, share, rank, loss ratio (gross and net of reinsurance) and commission,
+  each next to its value a year before (`..._ano_antes`). **Start here, and don't
+  compute again what it has.**
+  - Every query fixes the cut and the window: `WHERE recorte = 'grupo na linha'
+    AND linha = 'Crédito' AND janela = 3`. `janela` is 1, 3 or 12 months, up to
+    `periodo_ref`.
+  - The cuts are `mercado`, `segmento` (Danos, Pessoas, VGBL), `linha` (the 15
+    lines of business the deck talks about, and "Demais linhas") and `ramo`, and
+    the groups in each of them: `grupo`, `grupo no segmento`, `grupo na linha`
+    and `grupo no ramo`. `mercado sem VGBL` and `grupo sem VGBL` leave out VGBL,
+    which is savings and hides what happens in insurance.
+  - A series takes one window per point. By quarter: `janela = 3` in months 3, 6,
+    9 and 12. To end in the latest month: every third month back from it.
+- `susep_ses_marts.fct_seguros` is the fact table behind it, for what it doesn't
+  have: one insurer (`entity_name`), another window, a set of lines of your own.
+  One row per `(periodo_ref, entity_code, economic_group_code, branch_code)`,
+  already deduped to the latest load, amounts in reais. Partitioned by month on
+  `periodo_ref`, so it's cheap.
   - `premio_emitido` is the canonical written premium, of both regimes. Don't
     use `premio_emitido2`.
-  - Rates are ratios of sums, over **earned** premium. Loss ratio:
-    `SUM(sinistro_ocorrido) / SUM(premio_ganho)`. Never average the `loss_ratio`
-    column, and never divide by written premium: in long contracts that hides
-    most of the claims and of the commission.
-  - Commission: `SUM(desp_com) / (SUM(premio_ganho) + SUM(premio_emitido_cap))`.
-    The second term is the premium of the capitalisation regime (VGBL and life
-    with savings), which pays commission but has no earned premium. Without it,
-    individual life seems to spend on commission almost all it earns.
-  - `linha` is the line of business by the name the deck uses: 15 lines and
-    "Demais linhas". For a finer cut, `branch_name` (ramo). For a wider one,
-    `cnseg_segmento`. `cnseg_grupo_1` / `cnseg_grupo_2` (the market's own
-    taxonomy, NULL for a few ramos) and `ramo_group_name` (SUSEP's) are there
-    too.
-  - `pro_forma_group` is the group that holds the insurer's book today, applied
-    to the whole history. Rank groups and compare them over time by it.
-  - `entity_name` is the insurer. `economic_group_name` is the conglomerate as
-    SUSEP files it; it misses mergers, and `INDEPENDENTE` and `OUTROS GRUPOS`
-    are leftovers with about a quarter of the premium, never competitors.
+  - Define rates as the indicators do, as ratios of sums. Loss ratio:
+    `SUM(sinistro_ocorrido) / SUM(premio_ganho)`, over **earned** premium: over
+    written premium, long contracts would hide most of the claims. Never average
+    the `loss_ratio` column. Commission: `SUM(desp_com) / (SUM(premio_ganho) +
+    SUM(premio_emitido_cap))`. The second term is the premium of the
+    capitalisation regime (VGBL and life with savings), which pays commission but
+    has no earned premium. Without it, individual life seems to spend on
+    commission almost all it earns.
+  - Rank and compare groups by `pro_forma_group`, the group that holds the
+    insurer's book today, applied to the whole history. `economic_group_name` is
+    the conglomerate as SUSEP files it; it misses mergers, and `INDEPENDENTE` and
+    `OUTROS GRUPOS` are leftovers with about a quarter of the premium, never
+    competitors.
 - `susep_ses_marts.fct_pulso` compares the loss ratio, commission and growth of
   each `linha` with what is normal for it, month by month. The section "Pulso do
   mercado" has the latest month.
@@ -126,15 +136,15 @@ Portuguese word exists, no dashes to join sentences.
 `run_sql` with purpose "Sinistralidade de Danos por trimestre, desde 4T23":
 
 ```sql
-WITH t AS (
-  SELECT DATE_TRUNC(periodo_ref, QUARTER) AS trimestre,
-         SUM(sinistro_ocorrido) / SUM(premio_ganho) AS bruta
-  FROM `susep_ses_marts.fct_seguros`
-  WHERE cnseg_segmento = 'Danos e Responsabilidades' AND periodo_ref >= '2022-10-01'
-  GROUP BY 1)
-SELECT *, bruta - LAG(bruta, 4) OVER (ORDER BY trimestre) AS var_ano,
-       bruta = MAX(bruta) OVER () AS maior
-FROM t QUALIFY trimestre >= '2023-10-01' ORDER BY trimestre
+SELECT periodo_ref AS trimestre, sinistralidade AS bruta,
+       sinistralidade - sinistralidade_ano_antes AS var_ano,
+       sinistralidade_liquida - sinistralidade_liquida_ano_antes AS var_liquida,
+       sinistralidade = MAX(IF(periodo_ref > '2024-06-01', sinistralidade, NULL)) OVER ()
+         AS maior_desde_2t24
+FROM `susep_ses_marts.fct_indicadores`
+WHERE recorte = 'segmento' AND segmento = 'Danos' AND janela = 3
+  AND EXTRACT(MONTH FROM periodo_ref) IN (3, 6, 9, 12) AND periodo_ref >= '2023-12-01'
+ORDER BY trimestre
 ```
 
 `submit_slide`, if that was query 4:
@@ -142,14 +152,14 @@ FROM t QUALIFY trimestre >= '2023-10-01' ORDER BY trimestre
 ```json
 {"position": 3, "slide": {
   "section": "Sinistralidade",
-  "title": "A sinistralidade de Danos subiu {q4[last].var_ano:pp1} em um ano, a {q4[last].bruta:pct1}, a maior da série",
+  "title": "A sinistralidade de Danos subiu {q4[last].var_ano:pp1} em um ano, a {q4[last].bruta:pct1}, a maior desde o 2T24",
   "exhibits": [{
     "title": "Sinistralidade bruta de Danos",
     "unit": "% do prêmio ganho, por trimestre",
     "chart": {"kind": "line", "query": 4, "names": "trimestre", "names_format": "tri", "format": "pct1",
               "series": [{"column": "bruta", "name": "Danos"}],
-              "callouts": [{"series": "Danos", "at": "3T26", "text": "maior da série"}]}}],
+              "callouts": [{"series": "Danos", "at": "3T26", "text": "maior desde o 2T24"}]}}],
   "panel": {"title": "O que explica", "items": [
-    {"heading": "Resseguro absorveu parte", "text": "Líquida de resseguro, a alta foi de {q5[last].var_ano:pp1}."}]},
-  "checks": [{"claim": "a maior da série", "test": "q4[last].maior"}]}}
+    {"heading": "Resseguro absorveu parte", "text": "Líquida de resseguro, a alta foi de {q4[last].var_liquida:pp1}."}]},
+  "checks": [{"claim": "a maior desde o 2T24", "test": "q4[last].maior_desde_2t24"}]}}
 ```

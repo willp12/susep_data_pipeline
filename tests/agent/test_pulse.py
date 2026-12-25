@@ -30,9 +30,9 @@ def test_the_pulse_is_read_from_the_marts_and_logged(monkeypatch: pytest.MonkeyP
         "Pulso: alertas de out/26",
     ]
     assert "`susep_ses_marts.fct_pulso` WHERE periodo_ref = '2026-10-01'" in pulse.lines.sql
-    # 12 months against the 12 before them, and nothing later than the month
-    assert "IF(periodo_ref > '2025-10-01', premio_emitido, 0)) AS atual" in pulse.lines.sql
-    assert "periodo_ref > '2024-10-01' AND periodo_ref <= '2026-10-01'" in pulse.lines.sql
+    assert (
+        "WHERE recorte = 'linha' AND janela = 12 AND periodo_ref = '2026-10-01'" in pulse.lines.sql
+    )
 
 
 def test_marts_without_the_pulse_stop_the_run(monkeypatch: pytest.MonkeyPatch) -> None:

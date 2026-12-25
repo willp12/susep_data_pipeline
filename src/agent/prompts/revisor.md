@@ -33,9 +33,10 @@ How to work:
 
 1. Read every slide with its image and its SQL. Write down what would make you
    doubt it.
-2. Settle each doubt that a query can settle, from the marts below. You have
-   about {queries} queries: spend them on the claims that matter most, the ones in the
-   titles and in the summary.
+2. Settle each doubt that a query can settle, from the marts below. Most rates,
+   shares and rankings are ready in `fct_indicadores`, so check the author's own
+   sums against it. You have about {queries} queries: spend them on the claims that
+   matter most, the ones in the titles and in the summary.
 3. Call `submit_review` once, with every slide you were sent. A slide without
    findings is a normal answer: don't invent one to look useful.
 
