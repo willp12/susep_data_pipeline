@@ -1,5 +1,6 @@
 import datetime
 import decimal
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -78,6 +79,31 @@ def test_run_sql_coerces_non_json_types() -> None:
     result = run_sql("SELECT d, v FROM t", client=client)
 
     assert result["rows"] == [{"d": "2026-05-20", "v": 1.5}]
+
+
+def test_run_sql_coerces_what_is_inside_arrays_and_structs() -> None:
+    # From ARRAY_AGG(STRUCT(...)). The date in it once lost a finished edition,
+    # when its rows were written as JSON.
+    row = {
+        "piores": [
+            {"mes": datetime.date(2026, 7, 1), "valor": decimal.Decimal("-2.5"), "nome": None}
+        ],
+        "prazo": datetime.timedelta(days=1),
+        "faixa": {"ate": 3, "ok": True},
+    }
+    client = MagicMock()
+    client.query.side_effect = [_dry_run_job(0), _result_job([row], bytes_processed=0)]
+
+    rows = run_sql("SELECT 1", client=client)["rows"]
+
+    assert rows == [
+        {
+            "piores": [{"mes": "2026-07-01", "valor": -2.5, "nome": None}],
+            "prazo": "1 day, 0:00:00",
+            "faixa": {"ate": 3, "ok": True},
+        }
+    ]
+    assert json.loads(json.dumps(rows)) == rows
 
 
 def test_run_sql_respects_custom_cap() -> None:
