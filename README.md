@@ -225,16 +225,19 @@ SUSEP publishes about once a month, so there are two editions:
   as `dim_evento_carteira`). To record a merger, edit both; unit tests check
   that they agree, and a `dbt` warning points out any book that vanishes
   without an event.
-- **Written premium:** the canonical column `premio_emitido` =
-  `premio_de_seguros` + `premio_emitido_cap` (insurance + capitalization).
-  `premio_emitido2` is SUSEP's raw field, kept for traceability only.
+- **Premium and commission:** the canonical column `premio_emitido` =
+  `premio_de_seguros` + `premio_emitido_cap`, the premium of the capitalization
+  regime (VGBL and life with savings). That regime pays commission but reports
+  no earned premium, so the commission rate is `desp_com` over `premio_ganho` +
+  `premio_emitido_cap`. `premio_emitido2` is SUSEP's raw field, kept for
+  traceability only.
 - **Tools (read-only):** `describe_table`, `sample_rows`, `run_sql` (mandatory
   dry-run + ~1 GiB per-query cap) and `read_report`.
 - **Market pulse:** `susep_ses_marts.fct_pulso` compares the loss ratio, the
   commission and the growth of each line with what is normal for it: the median
   of the 36 earlier 3-month windows. An alert is a rate 3 robust deviations or
   more from normal, when the difference is worth R$ 200 million or more; in the
-  last 36 months, 12 had none and the busiest had four. Every edition has a page
+  last 36 months, 11 had none and the busiest had four. Every edition has a page
   with this table, written by code alone (`src/story/pulse.py`), and the agent
   starts from the alerts.
 - **The agent writes messages, the code writes numbers** (`src/story/`): a slide

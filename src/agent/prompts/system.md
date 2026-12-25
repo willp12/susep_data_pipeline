@@ -13,13 +13,16 @@ page with the market's pulse, the method page and the PDF.
   everything.** One row per `(periodo_ref, entity_code, economic_group_code,
   branch_code)`, already deduped to the latest load, amounts in reais.
   Partitioned by month on `periodo_ref`, so it's cheap.
-  - `premio_emitido` is the canonical written premium (insurance plus
-    capitalisation). Don't use `premio_emitido2`.
-  - Rates are ratios of sums, over **earned** premium:
-    `SUM(sinistro_ocorrido) / SUM(premio_ganho)` for the loss ratio,
-    `SUM(desp_com) / SUM(premio_ganho)` for commission. Never average the
-    `loss_ratio` column, and never divide by written premium: in long contracts
-    that hides most of the commission.
+  - `premio_emitido` is the canonical written premium, of both regimes. Don't
+    use `premio_emitido2`.
+  - Rates are ratios of sums, over **earned** premium. Loss ratio:
+    `SUM(sinistro_ocorrido) / SUM(premio_ganho)`. Never average the `loss_ratio`
+    column, and never divide by written premium: in long contracts that hides
+    most of the claims and of the commission.
+  - Commission: `SUM(desp_com) / (SUM(premio_ganho) + SUM(premio_emitido_cap))`.
+    The second term is the premium of the capitalisation regime (VGBL and life
+    with savings), which pays commission but has no earned premium. Without it,
+    individual life seems to spend on commission almost all it earns.
   - `linha` is the line of business by the name the deck uses: 15 lines and
     "Demais linhas". For a finer cut, `branch_name` (ramo). For a wider one,
     `cnseg_segmento`. `cnseg_grupo_1` / `cnseg_grupo_2` (the market's own

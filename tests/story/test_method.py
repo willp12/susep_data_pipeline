@@ -33,11 +33,17 @@ def test_each_query_lists_the_pages_that_use_it() -> None:
     )
 
 
+_LONGEST_REVIEW = (
+    "Um segundo agente leu cada página contra os dados e levantou 14 pontos. "
+    "O autor não respondeu. 2 páginas ficaram de fora."
+)
+
+
 def test_a_long_list_of_queries_still_fits(tmp_path: Path) -> None:
     purpose = "Prêmio e sinistralidade por grupo econômico, linha de negócio e trimestre desde 2023"
     results = {n: Result(n, purpose, "SELECT 1", [{"x": 1}] * 1200) for n in range(1, 25)}
     pages = {number: _page(set(range(1, 25)), 8) for number in range(2, 9)}
-    slide = method_page(pages, results, COVERAGE)
+    slide = method_page(pages, results, COVERAGE, _LONGEST_REVIEW)
     rows = _table(slide).rows
     assert len(rows) == 14
     assert rows[-1][1] == "Outras 11, no apêndice de SQL"

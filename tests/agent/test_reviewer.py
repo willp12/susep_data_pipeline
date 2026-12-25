@@ -121,7 +121,7 @@ def test_a_slide_refused_to_the_end_is_left_out(harness: Harness) -> None:
     entry = harness.entry
     assert len(entry["titles"]) == 2
     assert entry["slides_dropped"] == 1
-    assert "1 página recusada ficou de fora." in harness.text
+    assert "1 página ficou de fora." in harness.text
     assert "O que esta edição mostra" in harness.text  # its summary was about three slides
 
 
@@ -163,7 +163,7 @@ def test_an_author_out_of_budget_loses_only_what_is_wrong(harness: Harness) -> N
     assert len(harness.author.heard) == len(harness.reviewer.heard) == 1
     assert len(harness.entry["titles"]) == 2
     text = harness.text
-    assert "levantou 2 pontos. O autor não chegou a responder. 1 página recusada" in text
+    assert "levantou 2 pontos. O autor não respondeu. 1 página ficou" in text
 
 
 def test_the_reviewer_checks_the_data_on_its_own(harness: Harness) -> None:

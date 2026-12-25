@@ -2,8 +2,11 @@
    against what is normal for that line. The report prints them in every
    edition, and an alert is where its agent starts looking.
 
-   1. Every rate is a ratio of two sums over 3 months: claims and commission
-      over earned premium, and written premium over that of a year before.
+   1. Every rate is a ratio of two sums over 3 months: claims over earned
+      premium, commission over the premium it is paid on, and written premium
+      over that of a year before. Commission is paid on both regimes, and the
+      capitalisation one (VGBL, life with savings) has no earned premium: its
+      written premium counts instead.
    2. Normal is the median of the 36 windows that end 3 to 38 months earlier.
       The gap keeps the window under test out of its own yardstick.
    3. An alert has to be both unusual and big: at least 3 standard deviations
@@ -12,8 +15,9 @@
       history would inflate the usual one and hide the next.
 
    Over the 36 months to Oct 2026 this gives a new alert every two or three
-   months: the floods of 2024, the tax on VGBL of 2025, credit insurance in
-   2026. Looser limits mostly add the commission of small lines.
+   months: the floods of 2024, the tax on VGBL of 2025, the commission of credit
+   life and the claims of credit insurance in 2026. Looser limits mostly add the
+   commission of small lines.
 
    Groups are pro forma, so a merger isn't an anomaly. #}
 
@@ -31,6 +35,7 @@ with monthly as (
         periodo_ref,
         sum(premio_emitido)    as premio,
         sum(premio_ganho)      as ganho,
+        sum(coalesce(premio_ganho, 0) + coalesce(premio_emitido_cap, 0)) as comissionado,
         sum(sinistro_ocorrido) as sinistro,
         sum(desp_com)          as comissao
     from {{ ref('fct_seguros') }}
@@ -53,6 +58,7 @@ quarters as (
         periodo_ref,
         sum(premio) over last_3   as premio,
         sum(ganho) over last_3    as ganho,
+        sum(comissionado) over last_3 as comissionado,
         sum(sinistro) over last_3 as sinistro,
         sum(comissao) over last_3 as comissao,
         if(count(*) over year_ago = 3, sum(premio) over year_ago, null) as premio_ano_antes
@@ -71,7 +77,7 @@ parts as (
     from quarters
     cross join unnest([
         struct('sinistralidade' as indicador, sinistro as amount, ganho as base),
-        struct('comissao', comissao, ganho),
+        struct('comissao', comissao, comissionado),
         struct('crescimento', premio, premio_ano_antes)
     ]) as rate
 ),

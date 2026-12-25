@@ -218,16 +218,19 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
   exposto em `dim_evento_carteira`). Para registrar uma fusão, edite os dois; os
   testes unitários conferem se eles concordam, e um aviso do `dbt` aponta
   carteira que some sem evento.
-- **Prêmio emitido:** a coluna canônica `premio_emitido` = `premio_de_seguros`
-  + `premio_emitido_cap` (seguros + capitalização). `premio_emitido2` é o campo
-  cru da SUSEP, mantido só pra rastreabilidade.
+- **Prêmio e comissão:** a coluna canônica `premio_emitido` =
+  `premio_de_seguros` + `premio_emitido_cap`, o prêmio do regime de
+  capitalização (VGBL e vida com reserva). Esse regime paga comissão mas não tem
+  prêmio ganho, então a taxa de comissão é `desp_com` sobre `premio_ganho` +
+  `premio_emitido_cap`. `premio_emitido2` é o campo cru da SUSEP, mantido só pra
+  rastreabilidade.
 - **Tools (read-only):** `describe_table`, `sample_rows`, `run_sql` (com dry-run
   obrigatório + cap de ~1 GiB por query) e `read_report`.
 - **Pulso do mercado:** `susep_ses_marts.fct_pulso` compara a sinistralidade, a
   comissão e o crescimento de cada linha com o que é normal para ela: a mediana
   das 36 janelas anteriores de 3 meses. Há alerta quando a taxa está a 3 desvios
   robustos ou mais do normal e a diferença vale R$ 200 milhões ou mais; dos
-  últimos 36 meses, 12 não tiveram nenhum, e o mais agitado teve quatro. Toda
+  últimos 36 meses, 11 não tiveram nenhum, e o mais agitado teve quatro. Toda
   edição tem uma página com essa tabela, escrita só por código
   (`src/story/pulse.py`), e o agente parte dos alertas.
 - **O agente escreve mensagens, o código escreve números** (`src/story/`): um

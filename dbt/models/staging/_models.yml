@@ -53,7 +53,7 @@ sources:
           - name: premio_emitido2
             description: "Issued premium, alternate measure (BRL)."
           - name: premio_emitido_cap
-            description: "Issued premium for capitalisation products (BRL)."
+            description: "Issued premium in the capitalisation regime: VGBL, life with savings (BRL)."
           - name: despesa_resseguros
             description: "Reinsurance expense / premium ceded (BRL)."
           - name: sinistro_ocorrido
@@ -61,9 +61,9 @@ sources:
           - name: receita_resseguro
             description: "Reinsurance revenue / recoveries (BRL)."
           - name: sinistros_ocorridos_cap
-            description: "Incurred claims for capitalisation products (BRL)."
+            description: "Incurred claims of the capitalisation regime (BRL)."
           - name: recuperacao_sinistros_ocorridos_cap
-            description: "Recovered incurred claims, capitalisation (BRL)."
+            description: "Recovered claims of the capitalisation regime (BRL)."
           - name: rvne
             description: "RVNE — risks in force not yet issued (Riscos Vigentes Não Emitidos) (BRL)."
           - name: conveniodpvat
@@ -138,7 +138,7 @@ models:
       - name: premio_emitido2
         description: "Issued premium, alternate measure (BRL, NUMERIC)."
       - name: premio_emitido_cap
-        description: "Issued premium, capitalisation (BRL, NUMERIC)."
+        description: "Issued premium in the capitalisation regime: VGBL, life with savings (BRL, NUMERIC)."
       - name: despesa_resseguros
         description: "Reinsurance expense / premium ceded (BRL, NUMERIC)."
       - name: sinistro_ocorrido
@@ -146,9 +146,9 @@ models:
       - name: receita_resseguro
         description: "Reinsurance revenue / recoveries (BRL, NUMERIC)."
       - name: sinistros_ocorridos_cap
-        description: "Incurred claims, capitalisation (BRL, NUMERIC)."
+        description: "Incurred claims of the capitalisation regime (BRL, NUMERIC)."
       - name: recuperacao_sinistros_ocorridos_cap
-        description: "Recovered incurred claims, capitalisation (BRL, NUMERIC)."
+        description: "Recovered claims of the capitalisation regime (BRL, NUMERIC)."
       - name: rvne
         description: "Risks in force not yet issued (BRL, NUMERIC)."
       - name: conveniodpvat
