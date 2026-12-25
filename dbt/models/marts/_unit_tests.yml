@@ -806,21 +806,25 @@ unit_tests:
         - {economic_group_code: "G1", economic_group_name: "Nome Novo"}
         - {economic_group_code: "G2", economic_group_name: "Outro Grupo"}
 
-  - name: dim_ramo_distinct_trimmed_codes
+  - name: dim_ramo_one_row_per_code
     description: >
-      Representative test of the distinct+trim idiom shared by dim_ramo and
-      dim_grupo_ramo: whitespace variants collapse into one row after trim,
-      empty codes are filtered.
+      Representative test of the idiom shared by dim_ramo and dim_grupo_ramo.
+      The fact joins them on the code, so a repeated one would duplicate
+      premium: two spellings of a name collapse into one row, as do whitespace
+      variants, and empty codes are filtered.
     model: dim_ramo
     given:
       - input: source('susep_ses_bronze', 'ses_ramos')
         rows:
           - {coramo: " 0114 ", noramo: " Penhor Rural "}
           - {coramo: "0114", noramo: "Penhor Rural"}
+          - {coramo: "0118", noramo: "Compreensivo Empresarial"}
+          - {coramo: "0118", noramo: "Compreensivo empresarial"}
           - {coramo: "", noramo: "Filtrado"}
     expect:
       rows:
         - {branch_code: "0114", branch_name: "Penhor Rural"}
+        - {branch_code: "0118", branch_name: "Compreensivo empresarial"}
 
   - name: dim_entidade_pro_forma_group_precedence
     description: >

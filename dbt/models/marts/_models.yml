@@ -100,6 +100,10 @@ models:
       its forms in December 2013: a field that only exists on one side of that
       month is zero on the other. Partitioned by month on periodo_ref, clustered
       by economic_group_code/branch_code.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t|%t|%t', periodo_ref, entity_code, economic_group_code, branch_code)"
     columns:
       - name: periodo_ref
         description: "Competence month (DATE, first day). Business time axis for trends/MoM/YoY."
@@ -220,6 +224,8 @@ models:
           Seguradora). USE THIS to rank groups and to compare them over time, so
           a merger is not read as growth. Never NULL. What it does not cover is
           in dim_evento_carteira with in_pro_forma = false.
+        data_tests:
+          - not_null
 
   - name: fct_pulso
     description: >
@@ -417,6 +423,9 @@ models:
     columns:
       - name: branch_code
         description: "Ramo code (4 digits). Joins fct_seguros.branch_code."
+        data_tests:
+          - unique
+          - not_null
       - name: branch_name
         description: "Official ramo name from SUSEP (Ses_ramos)."
 
@@ -425,6 +434,9 @@ models:
     columns:
       - name: ramo_group_code
         description: "2-digit line-of-business group code. Joins LEFT(branch_code, 2)."
+        data_tests:
+          - unique
+          - not_null
       - name: ramo_group_name
         description: "Group name, e.g. '01 - Patrimonial' (Ses_gruposramos)."
 
@@ -488,6 +500,9 @@ models:
     columns:
       - name: economic_group_code
         description: "Conglomerate code. Joins fct_seguros.economic_group_code."
+        data_tests:
+          - unique
+          - not_null
       - name: economic_group_name
         description: "Most recent economic-group name (Ses_grupos_economicos)."
 
