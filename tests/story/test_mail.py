@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -68,6 +69,17 @@ Em anexo
 Fonte: SUSEP/SES, carga de 15/12/2026; queries 1, 2, 3. Textos escritos por IA a partir de dados \
 públicos. A última página do deck diz como os números foram conferidos."""
     )
+
+
+def test_data_that_may_be_behind_is_said_at_the_top(story: Storyline) -> None:
+    assert story.close(closing()).accepted
+    story.coverage = replace(COVERAGE, unchecked_since=date(2026, 12, 15))
+    mail, _ = _mail(story)
+    assert mail.text.splitlines()[:3] == [
+        "Insights SUSEP · edição curta de 28/12/2026 · dados até out/26",
+        "Dados conferidos com a SUSEP em 15/12/2026: pode haver mais novos.",
+        "",
+    ]
 
 
 def test_the_pages_it_names_are_the_ones_of_the_deck(story: Storyline) -> None:

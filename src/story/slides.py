@@ -52,6 +52,17 @@ class Coverage:
     latest_month: date
     loaded_on: date
     insurers: int  # with premium in the last 12 months
+    unchecked_since: date | None = None  # when they last had all of SUSEP's, if not this week
+
+    @property
+    def caveat(self) -> str:
+        """What the reader has to know when the data may be behind SUSEP's."""
+        if not self.unchecked_since:
+            return ""
+        return (
+            f"Dados conferidos com a SUSEP em {self.unchecked_since:%d/%m/%Y}: "
+            "pode haver mais novos"
+        )
 
     def source(self, note: str = "", queries: Collection[int] = ()) -> str:
         cited = ""

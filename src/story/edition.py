@@ -23,16 +23,18 @@ EDITIONS = {edition.name: edition for edition in (FULL, SHORT)}
 
 
 def plan_edition(manifest: Mapping[str, Any], coverage: Coverage, today: date) -> Edition | None:
-    """The edition this run owes the reader; None if one already went out today.
+    """The edition this run owes the reader; None if this week's already went out.
 
-    SUSEP publishes about once a month. The Monday that brings a new month gets
-    the full deck, right after the ingestion; when the weekly schedule fires
-    later that same day there is nothing left to say.
+    SUSEP publishes about once a month. A new month gets the full deck, right
+    after the ingestion that brought it, whatever the day. The other weeks get a
+    short one, on Monday: when the ingestion only works on Tuesday and brings the
+    same months, there is nothing left to say.
     """
     reports = manifest.get("reports", [])
     month = f"{coverage.latest_month:%Y-%m}"
     if not any(e.get("edition") == FULL.name and e.get("period") == month for e in reports):
         return FULL
-    if any(entry.get("date") == today.isoformat() for entry in reports):
+    this_week = today.isocalendar()[:2]
+    if any(date.fromisoformat(e["date"]).isocalendar()[:2] == this_week for e in reports):
         return None
     return SHORT

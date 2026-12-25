@@ -7,8 +7,8 @@ name: insights
 #
 # The run decides what is due (src/story/edition.py): SUSEP publishes about once
 # a month, so a new month gets a full deck and the other Mondays a short edition.
-# On a new period the ingest workflow dispatches this one directly; the cron,
-# ~2h later, then finds that day's edition already out and stops.
+# When it rebuilds the marts the ingest workflow dispatches this one directly; the
+# cron, ~2h later, then finds that week's edition already out and stops.
 #
 # Decoupled from the ingestion pipeline on purpose: it assumes the marts
 # (susep_ses_marts.fct_seguros) are already built. Test via "Run workflow"
@@ -16,11 +16,13 @@ name: insights
 
 on:
   schedule:
-    - cron: "0 14 * * 1" # Mondays 14:00 UTC ≈ 11:00 BRT (~2h after ingest.yml)
+    # Mondays, ~2h after ingest.yml. If that one failed, the edition goes out on
+    # the data there is and says when SUSEP was last checked.
+    - cron: "47 14 * * 1" # 14:47 UTC ≈ 11:47 BRT
   workflow_dispatch:
     inputs:
       edition:
-        description: Edition to write, even if one already went out today
+        description: Edition to write, even if this week's already went out
         type: choice
         options: [due, completa, curta]
         default: due

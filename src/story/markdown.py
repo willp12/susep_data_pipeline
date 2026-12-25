@@ -32,7 +32,7 @@ def write_deck(deck: Deck) -> str:
     for page, slide in enumerate(deck.slides, start=1):
         match slide:
             case CoverSlide():
-                parts.append(slide.subtitle)
+                parts.extend(slide.subtitle.split("\n"))
             case SummarySlide():
                 parts.append(f"## Sumário executivo\n\n{write_summary(slide)}\n\n## Páginas")
             case ContentSlide():

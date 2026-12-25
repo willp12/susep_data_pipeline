@@ -100,11 +100,11 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
     today = datetime.now(UTC).date()
     store = ReportStore()
     manifest = store.load_manifest()
-    coverage = read_coverage()
+    coverage = read_coverage(today)
     due = EDITIONS[edition] if edition else plan_edition(manifest, coverage, today)
     if due is None:
-        log.info("agent.run.skipped", reason="an edition already went out today")
-        return {"skipped": "já saiu uma edição hoje; use --edition para fazer outra"}
+        log.info("agent.run.skipped", reason="this week's edition already went out")
+        return {"skipped": "a edição desta semana já saiu; use --edition para fazer outra"}
     mode = "panorama" if due is FULL else next_mode(manifest)
     pending = pending_batches(manifest)
 

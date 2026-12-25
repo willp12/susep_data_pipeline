@@ -1,4 +1,6 @@
 import json
+from dataclasses import replace
+from datetime import date
 from typing import Any
 
 import pytest
@@ -127,6 +129,17 @@ def test_the_deck_has_cover_summary_pages_appendix_and_method(story: Storyline) 
     assert isinstance(cover, CoverSlide)
     assert cover.subtitle == "Edição curta, com dados até outubro de 2026"
     assert len(cover.bars) == 9
+
+
+def test_the_cover_says_when_the_data_may_be_behind(story: Storyline) -> None:
+    _fill(story)
+    story.coverage = replace(COVERAGE, unchecked_since=date(2026, 12, 15))
+    cover = story.deck().slides[0]
+    assert isinstance(cover, CoverSlide)
+    assert cover.subtitle == (
+        "Edição curta, com dados até outubro de 2026\n"
+        "Dados conferidos com a SUSEP em 15/12/2026: pode haver mais novos"
+    )
 
 
 def test_the_record_keeps_tests_and_rows_by_page(story: Storyline) -> None:

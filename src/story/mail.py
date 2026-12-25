@@ -67,6 +67,7 @@ def write_mail(story: Storyline, deck: Deck, day: date, files: Iterable[Path]) -
     attached = listed([_ATTACHED[file.suffix].format(pages=len(deck.slides)) for file in files])
     lines = [
         _Line("top", f"Insights SUSEP · {edition} · dados até {month}"),
+        *([_Line("top", f"{story.coverage.caveat}.")] if story.coverage.caveat else []),
         _Line("title", summary.title),
     ]
     for block in summary.blocks:

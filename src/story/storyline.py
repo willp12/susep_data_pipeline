@@ -261,6 +261,9 @@ class Storyline:
 
     def _cover(self) -> CoverSlide:
         latest = self.coverage.latest_month
+        subtitle = f"Edição {self.edition.name}, com dados até {_month_in_full(latest)}"
+        if self.coverage.caveat:
+            subtitle += f"\n{self.coverage.caveat}"
         source = f"Dados públicos SUSEP/SES, carga de {self.coverage.loaded_on:%d/%m/%Y}"
         bars: tuple[float, ...] = ()
         if self._closing:
@@ -268,7 +271,7 @@ class Storyline:
             source = f"Barras: {closing.cover.caption.rstrip('.')}. {source}"
         return CoverSlide(
             title=DECK_TITLE,
-            subtitle=f"Edição {self.edition.name}, com dados até {_month_in_full(latest)}",
+            subtitle=subtitle,
             bars=bars,
             caption=source,
         )

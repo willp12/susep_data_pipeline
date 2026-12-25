@@ -142,7 +142,7 @@ def test_dry_run_only_writes_local_files(harness: Harness, tmp_path: Path) -> No
     assert "O mercado parou de crescer" in Path(result["email"]).read_text(encoding="utf-8")
 
 
-def test_nothing_goes_out_twice_on_the_same_day(harness: Harness) -> None:
+def test_nothing_goes_out_twice_in_the_same_week(harness: Harness) -> None:
     today = datetime.now(UTC).date().isoformat()
     entry = {"stem": today, "date": today, "edition": "completa", "period": "2026-10"}
     harness.store.save_manifest({"reports": [entry]})
