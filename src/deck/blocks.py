@@ -34,6 +34,7 @@ from src.deck.theme import Box, Color, text_on, xml_slot
 _PLAIN_TABLE = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"  # "No Style, No Grid"
 _CELL_PAD = 0.06
 _AFTER_FIGURES = 0.22  # keeps a text column off the figures at its left
+_LEAST_AIR = 0.06  # above and below the text of a row, together
 
 
 # --- tables ---
@@ -47,7 +48,7 @@ class _Style:
     color: Color = Color.INK
     bold: bool = False
     align: Align = "left"
-    fill: str | None = None
+    fill: Color | str | None = None
     border: Color | None = Color.CONTEXT
 
 
@@ -70,7 +71,7 @@ def _add_table(canvas: Canvas, box: Box, widths: Sequence[float], heights: Seque
 def _write_cell(cell: Any, text: Paragraph, style: _Style, *, pad: float = _CELL_PAD) -> None:
     cell.margin_left = emu(pad)
     cell.margin_right = emu(_CELL_PAD)
-    cell.margin_top = cell.margin_bottom = emu(0.03)
+    cell.margin_top = cell.margin_bottom = emu(_LEAST_AIR / 2)
     cell.vertical_anchor = MSO_ANCHOR.MIDDLE
     paragraph = cell.text_frame.paragraphs[0]
     paragraph.alignment = ALIGN[style.align]
@@ -91,12 +92,14 @@ def _write_cell(cell: Any, text: Paragraph, style: _Style, *, pad: float = _CELL
 def draw_table(canvas: Canvas, spec: Table, box: Box) -> float:
     """Draw a text table and return where it ends.
 
-    The type shrinks a little before the table is declared too long. Spare
-    height goes to the rows, up to a point: a stretched table looks empty.
+    The type shrinks a little, and then the rows get tighter, before the table is
+    declared too long. Spare height goes to the rows, up to a point: a stretched
+    table looks empty.
     """
     share = box.w / sum(column.width for column in spec.columns)
     widths = [column.width * share for column in spec.columns]
-    rows = [[_as_cell(cell) for cell in row] for row in spec.rows]
+    cells = [[cell if isinstance(cell, Cell) else Cell(text=cell) for cell in r] for r in spec.rows]
+    rows = [[parse(cell.text) for cell in row] for row in cells]
     header: list[Paragraph] = [[Run(column.title, bold=True)] for column in spec.columns]
 
     after_figures = [
@@ -105,22 +108,22 @@ def draw_table(canvas: Canvas, spec: Table, box: Box) -> float:
     pads = [0.0, *(_AFTER_FIGURES if after else _CELL_PAD for after in after_figures)]
     inner = [width - pad - _CELL_PAD for width, pad in zip(widths, pads, strict=True)]
 
-    def needed(row: Sequence[Paragraph], size: float) -> float:
-        cells = zip(row, inner, strict=True)
-        return max(text_height([text], width, size) for text, width in cells) + 0.12
+    def needed(row: Sequence[Paragraph], size: float, air: float) -> float:
+        return max(text_height([text], w, size) for text, w in zip(row, inner, strict=True)) + air
 
     def broken_words(size: float) -> list[str]:
         return [
             word
-            for row in (header, *([text for text, _ in row] for row in rows))
+            for points, group in ((size - 1, [header]), (size, rows))
+            for row in group
             for text, width in zip(row, inner, strict=True)
             for run in text
             for word in run.text.split(" ")
-            if len(line_widths([Run(word, bold=run.bold)], width, size)) > 1
+            if len(line_widths([Run(word, bold=run.bold)], width, points)) > 1
         ]
 
-    for size in (14.0, 13.0, 12.0, 11.0):
-        heights = [needed(header, size - 1), *(needed([t for t, _ in row], size) for row in rows)]
+    for size, air in ((14.0, 0.12), (13.0, 0.12), (12.0, 0.12), (11.0, 0.12), (11.0, _LEAST_AIR)):
+        heights = [needed(header, size - 1, air), *(needed(row, size, air) for row in rows)]
         if sum(heights) <= box.h and not broken_words(size):
             break
     else:
@@ -138,16 +141,12 @@ def draw_table(canvas: Canvas, spec: Table, box: Box) -> float:
         style = _Style(size - 1, Color.MUTED, align=aligns[column], border=Color.TITLE)
         _write_cell(table.cell(0, column), text, style, pad=pads[column])
     for index, row in enumerate(rows, start=1):
-        for column, (text, color) in enumerate(row):
-            style = _Style(size, color, align=aligns[column])
+        for column, text in enumerate(row):
+            cell = cells[index - 1][column]
+            color = cell.color or (text_on(cell.fill) if cell.fill else Color.INK)
+            style = _Style(size, color, align=aligns[column], fill=cell.fill)
             _write_cell(table.cell(index, column), text, style, pad=pads[column])
     return box.y + sum(heights)
-
-
-def _as_cell(cell: Cell | str) -> tuple[Paragraph, Color]:
-    if isinstance(cell, str):
-        return parse(cell), Color.INK
-    return parse(cell.text), cell.color or Color.INK
 
 
 # --- heat map ---

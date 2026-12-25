@@ -29,6 +29,7 @@ def test_figures_stay_with_their_units() -> None:
     assert text == (
         f"Subiu R${NBSP}369{NBSP}mi em 12{NBSP}meses; fonte: queries{NBSP}3,{NBSP}4,{NBSP}6"
     )
+    assert keep_together("3º mês em alerta") == f"3º{NBSP}mês em alerta"
 
 
 def test_a_word_that_starts_like_a_unit_is_left_alone() -> None:

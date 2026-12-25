@@ -48,4 +48,4 @@ def keep_together(text: str) -> str:
     """Bind figures to their units, so a line never breaks between them."""
     text = re.sub(rf"R\$ (?=[\d{MINUS}])", f"R${NBSP}", text)
     text = re.sub(r"\bquer(y|ies) \d+(, \d+)*", lambda m: m[0].replace(" ", NBSP), text)
-    return re.sub(rf"(?<=\d) (?=(?:{_UNITS})(?!\w))", NBSP, text)
+    return re.sub(rf"(?:(?<=\d)|(?<=\dº)) (?=(?:{_UNITS})(?!\w))", NBSP, text)

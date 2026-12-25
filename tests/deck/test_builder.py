@@ -17,6 +17,7 @@ from src.deck.spec import (
     Bubble,
     BubbleChart,
     Callout,
+    Cell,
     Column,
     ColumnChart,
     Deck,
@@ -34,7 +35,7 @@ from src.deck.spec import (
     Visual,
     Waterfall,
 )
-from src.deck.theme import Color
+from src.deck.theme import SLOT, Color
 from tests.deck._sample import (
     BARS,
     BUBBLES,
@@ -66,6 +67,10 @@ def only_chart(tmp_path: Path, visual: Visual) -> Any:
 
 def values(chart: Any) -> list[list[float | None]]:
     return [list(series.values) for series in chart.plots[0].series]
+
+
+def only_table(deck: Any) -> Any:
+    return next(shape.table for shape in deck.slides[0].shapes if shape.has_table)
 
 
 def _charts(deck: Any) -> Iterator[Any]:
@@ -142,9 +147,29 @@ def test_a_text_column_keeps_off_the_figures_at_its_left(tmp_path: Path) -> None
     columns = (Column(title="Grupo"), Column(title="Var.", numeric=True), Column(title="Linha"))
     table = Table(columns=columns, rows=(("Porto", "+1,7", "Automóvel"),))
     deck, _ = build(tmp_path, content(table))
-    drawn = next(shape.table for shape in deck.slides[0].shapes if shape.has_table)
-    margins = [cell.margin_left.inches for cell in drawn.rows[1].cells]
+    margins = [cell.margin_left.inches for cell in only_table(deck).rows[1].cells]
     assert margins == pytest.approx([0, 0.06, 0.22], abs=0.001)
+
+
+def test_the_rows_get_tighter_before_a_table_is_too_long(tmp_path: Path) -> None:
+    # "Crescimento" has just enough room at the size of a header, one point smaller.
+    columns = (Column(title="Linha", width=7.25), Column(title="Crescimento", numeric=True))
+    table = Table(columns=columns, rows=(("Automóvel", "+5,2%"),) * 16)
+    deck, problems = build(tmp_path, content(table, panel=PANEL))
+    assert problems == []
+    header, *rows = only_table(deck).rows
+    assert {cell.text_frame.paragraphs[0].runs[0].font.size.pt for cell in header.cells} == {10}
+    assert {row.cells[0].text_frame.paragraphs[0].runs[0].font.size.pt for row in rows} == {11}
+
+
+def test_the_text_of_a_filled_cell_can_be_read(tmp_path: Path) -> None:
+    columns = (Column(title="Linha"), Column(title="Sinistralidade", numeric=True))
+    table = Table(columns=columns, rows=(("Crédito", Cell(text="203,0%", fill=Color.ALERT)),))
+    deck, _ = build(tmp_path, content(table))
+    cell = only_table(deck).cell(1, 1)
+    assert cell.fill.fore_color.theme_color == SLOT[Color.ALERT]
+    font = cell.text_frame.paragraphs[0].runs[0].font
+    assert font.color.theme_color == SLOT[Color.WHITE]
 
 
 def test_what_the_two_programs_would_draw_differently_is_explicit(tmp_path: Path) -> None:

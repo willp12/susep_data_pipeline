@@ -233,6 +233,7 @@ class Column(Model):
 class Cell(Model):
     text: str
     color: Color | None = None
+    fill: Color | None = None
 
 
 class Table(Model):
