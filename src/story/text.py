@@ -11,6 +11,8 @@ from src.story.formats import write_value
 from src.story.results import REFERENCE, Reader, StoryError
 
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+# A threshold in the units of the data, to be printed like the data: {=0.5:pct0}.
+_CONSTANT = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*:\s*((?:\+|abs )?[a-z]+\d?)")
 
 # Digits that aren't data: addresses, dates, windows, codes of a ramo, laws and names.
 _NOT_DATA = re.compile(
@@ -72,7 +74,9 @@ def _typed_numbers(text: str) -> list[str]:
 
 def _resolve(content: str, reader: Reader) -> str:
     if content.startswith("="):
-        return content[1:].strip()
+        typed = content[1:].strip()
+        constant = _CONSTANT.fullmatch(typed)
+        return write_value(float(constant[1]), constant[2], content) if constant else typed
     match = REFERENCE.match(content)
     if not match:
         raise StoryError(f"{{{content}}} is not a reference; write {{q3.column:pct1}}")

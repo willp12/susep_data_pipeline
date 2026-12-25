@@ -16,7 +16,8 @@ GUIDE = f"""\
 - `{{q3[Automóvel].premio:bi1}}`: the row whose first column is Automóvel.
 - `{{q3[Automóvel|3T26].premio}}`: the row identified by its first two columns.
 - `{{q3[last].bruta:pct1}}`, `{{q3[first].bruta:pct1}}`: the last and the first row.
-- `{{=5}}`: a number that isn't data, such as a threshold you chose or the code of a ramo.
+- `{{=5}}`, `{{=0.5:pct0}}`: a number that isn't data, such as a threshold you chose or the code \
+of a ramo.
 
 Formats: {HELP}.
 

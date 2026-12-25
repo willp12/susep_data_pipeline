@@ -54,8 +54,24 @@ def test_periods_codes_and_names_are_not_data(text: str) -> None:
     assert problems == []
 
 
-def test_a_number_that_is_a_choice_can_be_written() -> None:
-    assert _fill("Acima de {=50%} por dois trimestres") == ("Acima de 50% por dois trimestres", [])
+@pytest.mark.parametrize(
+    ("typed", "printed"),
+    [
+        ("{=50%}", "50%"),
+        ("{=0.5:pct0}", "50%"),
+        ("{=1:x2}", "1,00x"),
+        ("{=-0.015:+pp1}", "−1,5 ponto"),
+        ("{=2:1}", "2:1"),
+    ],
+)
+def test_a_number_that_is_a_choice_can_be_written(typed: str, printed: str) -> None:
+    assert _fill(f"Acima de {typed} por dois meses") == (f"Acima de {printed} por dois meses", [])
+
+
+def test_a_choice_in_an_unknown_format_is_refused() -> None:
+    _, problems = _fill("Acima de {=0.5:percent}")
+    assert len(problems) == 1
+    assert 'unknown format "percent"' in problems[0]
 
 
 def test_every_broken_reference_is_reported() -> None:
