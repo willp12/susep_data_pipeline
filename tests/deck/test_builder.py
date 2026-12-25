@@ -12,6 +12,7 @@ from pptx.oxml.ns import qn
 
 from src.deck.blocks import heat, text_over
 from src.deck.builder import build_deck
+from src.deck.metrics import Run, text_height
 from src.deck.native import nice_scale, spread
 from src.deck.spec import (
     Bubble,
@@ -35,7 +36,7 @@ from src.deck.spec import (
     Visual,
     Waterfall,
 )
-from src.deck.theme import SLOT, Color
+from src.deck.theme import SLOT, SMALL_SIZE, Color
 from tests.deck._sample import (
     BARS,
     BUBBLES,
@@ -141,6 +142,22 @@ def test_a_marimekko_name_that_does_not_fit_joins_the_rest(tmp_path: Path) -> No
     assert problems == []
     drawn = [shape.name for shape in deck.slides[0].shapes if shape.name.startswith("Prest")]
     assert drawn == ["Prestamista: Itaú 24%", "Prestamista: Demais 76%"]
+
+
+def test_a_marimekko_label_stays_inside_its_band(tmp_path: Path) -> None:
+    columns = tuple(
+        MekkoColumn(name=f"Ramo {n}", total=100, parts=(MekkoPart(name="Icatu", value=share),))
+        for n, share in enumerate((6, 6.3, 6.6, 7))
+    )
+    deck, problems = build(tmp_path, content(Marimekko(columns=columns)))
+    assert problems == []
+    labels = [shape for shape in deck.slides[0].shapes if shape.name == "Rótulo"]
+    leaders = [shape for shape in labels if "Icatu" in shape.text_frame.text]
+    assert len(leaders) == 4
+    for shape in leaders:
+        size = shape.text_frame.paragraphs[0].runs[0].font.size.pt
+        line = text_height([[Run("Icatu")]], 9, size)
+        assert line <= shape.height.inches + (0.03 if size == SMALL_SIZE else 0)
 
 
 def test_a_text_column_keeps_off_the_figures_at_its_left(tmp_path: Path) -> None:

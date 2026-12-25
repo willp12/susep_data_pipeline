@@ -342,10 +342,11 @@ def _part_label(
         [[Run(name)], [Run(figure, bold=True)]],
     )
     inner = _inside(area)
-    for smaller in (size, theme.SMALL_SIZE):
+    # Only the smaller text may take a little more than the height: its letters still fit.
+    for smaller, slack in ((size, 0.0), (theme.SMALL_SIZE, 0.03)):
         for lines in options:
             widest = max(sum(text_width(r.text, smaller, bold=True) for r in ln) for ln in lines)
-            if widest <= inner.w and text_height(lines, inner.w, smaller) <= inner.h + 0.03:
+            if widest <= inner.w and text_height(lines, inner.w, smaller) <= inner.h + slack:
                 return lines, smaller
     return None
 
