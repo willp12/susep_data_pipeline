@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -50,6 +51,7 @@ import structlog
 from src.config import get_settings
 from src.ingestion.guard import SuspiciousDumpError, check_dump
 from src.ingestion.hasher import sha256_file
+from src.ingestion.retry import BadDownloadError, insist
 from src.ingestion.scraper import SUSEP_SSL_CONTEXT, LatestZipInfo, get_latest_zip_info
 from src.state.ingestion_log import get_latest_ingested_metadata, insert_entry
 from src.storage import gcs
@@ -72,11 +74,15 @@ _DOWNLOAD_HEADERS = {"User-Agent": _USER_AGENT}
 # Generous read timeout: the SUSEP zip is ~500 MB and their server is slow.
 _DOWNLOAD_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=10.0, pool=10.0)
 _STREAM_CHUNK_SIZE = 1024 * 1024  # 1 MiB
-_MIN_ACCEPTABLE_BYTES = 1 * 1024 * 1024  # 1 MiB — sanity guard against HTML error pages
+_WAITS = (60, 300)  # seconds between tries. On its slow days SUSEP takes 15 minutes to send it
 
 
 def stream_download_to_file(url: str, dest: Path) -> int:
-    """Stream ``url`` to ``dest``; return bytes written. Raises on tiny payloads."""
+    """Stream ``url`` to ``dest``, from the start again if it breaks. Returns bytes written."""
+    return insist("The download of SUSEP's zip", lambda: _download(url, dest), _WAITS)
+
+
+def _download(url: str, dest: Path) -> int:
     log.info("downloader.stream.start", url=url, dest=str(dest))
     bytes_written = 0
     with (
@@ -95,11 +101,8 @@ def stream_download_to_file(url: str, dest: Path) -> int:
             fh.write(chunk)
             bytes_written += len(chunk)
 
-    if bytes_written < _MIN_ACCEPTABLE_BYTES:
-        raise RuntimeError(
-            f"Downloaded payload from {url} is only {bytes_written} bytes "
-            f"(< {_MIN_ACCEPTABLE_BYTES}); likely an HTML error page, not the zip."
-        )
+    if not zipfile.is_zipfile(dest):  # an error page, or a zip without its end
+        raise BadDownloadError(f"{url} sent {bytes_written:,} bytes that aren't a whole zip")
 
     log.info("downloader.stream.ok", url=url, bytes=bytes_written)
     return bytes_written

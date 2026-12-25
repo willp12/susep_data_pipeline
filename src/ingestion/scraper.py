@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import ssl
 import sys
-import time
 from dataclasses import dataclass
 from urllib.parse import unquote, urljoin
 
@@ -27,6 +26,7 @@ import truststore
 from selectolax.parser import HTMLParser
 
 from src.config import get_settings
+from src.ingestion.retry import insist
 
 # SUSEP (and other .gov.br domains) serve an ICP-Brasil certificate chain that
 # the certifi bundle does not include. We use truststore's SSLContext which
@@ -51,6 +51,7 @@ _HEADERS = {
     "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
 }
 _TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
+_WAITS = (60, 120, 240, 480)  # seconds between tries: a quarter of an hour in all
 
 # Span whose text is the YYYYMM reference period of the current dump.
 _PERIOD_SPAN_ID = "ctl00_ContentPlaceHolder1_lblMesAnoCarga"
@@ -68,34 +69,21 @@ class LatestZipInfo:
     generated_at: str  # raw SUSEP string ("DD/MM/YYYY HH:MM:SS"), else "unknown"
 
 
-def fetch_page(url: str, *, max_attempts: int = 3) -> str:
-    """GET ``url`` with basic exponential backoff. Raises on final failure."""
-    last_exc: Exception | None = None
-    for attempt in range(1, max_attempts + 1):
-        try:
-            resp = httpx.get(
-                url,
-                headers=_HEADERS,
-                timeout=_TIMEOUT,
-                follow_redirects=True,
-                verify=SUSEP_SSL_CONTEXT,
-            )
-            resp.raise_for_status()
-            return str(resp.text)
-        except (httpx.HTTPError, httpx.TransportError) as exc:
-            last_exc = exc
-            if attempt < max_attempts:
-                backoff = 2 ** (attempt - 1)
-                log.warning(
-                    "scraper.fetch.retry",
-                    url=url,
-                    attempt=attempt,
-                    max_attempts=max_attempts,
-                    backoff_s=backoff,
-                    error=str(exc),
-                )
-                time.sleep(backoff)
-    raise RuntimeError(f"Failed to fetch {url} after {max_attempts} attempts: {last_exc}")
+def fetch_page(url: str) -> str:
+    """GET ``url``, insisting for a quarter of an hour if the site is down."""
+
+    def get() -> str:
+        resp = httpx.get(
+            url,
+            headers=_HEADERS,
+            timeout=_TIMEOUT,
+            follow_redirects=True,
+            verify=SUSEP_SSL_CONTEXT,
+        )
+        resp.raise_for_status()
+        return str(resp.text)
+
+    return insist("SUSEP's page", get, _WAITS)
 
 
 def _span_text(tree: HTMLParser, span_id: str) -> str:
