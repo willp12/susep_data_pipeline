@@ -1,8 +1,13 @@
 # Workload Identity Federation (GitHub Actions → GCP, keyless) — Etapa 1c.
 #
-# Backs the GCP_WIF_PROVIDER secret used by the read-only insights workflow:
-# GitHub OIDC tokens from this repo impersonate the bq-agent-readonly SA.
-# Imported, not created — a no-op plan proves we captured the live config.
+# Backs the GCP_WIF_PROVIDER secret of the two workflows that reach GCP. GitHub
+# signs a token that says which repo, branch and workflow is running, and GCP lends
+# that workflow a service account for an hour at a time:
+#
+#   insights.yml → bq-agent-readonly (any workflow of this repo may use it)
+#   ingest.yml   → susep-ingest, which writes (this workflow and no other)
+#
+# The pool, the provider and the first binding were imported, not created.
 #
 # NOTE: a separate workload in this shared project owns its own WIF pool/provider;
 # it is intentionally NOT managed here.
@@ -26,6 +31,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   attribute_mapping = {
     "attribute.ref"        = "assertion.ref"
     "attribute.repository" = "assertion.repository"
+    "attribute.workflow"   = "assertion.workflow" # its `name:`
     "google.subject"       = "assertion.sub"
   }
 
@@ -39,6 +45,15 @@ resource "google_service_account_iam_member" "agent_wif" {
   service_account_id = google_service_account.agent.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/projects/${data.google_project.this.number}/locations/global/workloadIdentityPools/github-actions-pool/attribute.repository/willp12/susep_data_pipeline"
+}
+
+# Lets ingest.yml impersonate the SA that writes. Bound to the workflow and not to
+# the repo because insights.yml runs a model that reads the web, and nothing it
+# reads may ever get as far as our tables. Renaming the workflow breaks this.
+resource "google_service_account_iam_member" "ingest_wif" {
+  service_account_id = google_service_account.ingest.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/projects/${data.google_project.this.number}/locations/global/workloadIdentityPools/github-actions-pool/attribute.workflow/ingest"
 }
 
 import {

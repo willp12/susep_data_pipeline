@@ -457,8 +457,8 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
 - **`ingest.yml`** — `schedule` às **segundas, terças e quintas** (12:17 UTC; o
   GitHub costuma começar horas depois) + `workflow_dispatch`. A SUSEP refaz o
   arquivo às segundas, e os outros dois dias existem para quando o site dela está
-  fora do ar. Autentica no GCP por **chave JSON** (`GCP_SA_KEY`, a SA de escrita
-  `susep-ingest`), roda `python -m src.main`
+  fora do ar. Também autentica no GCP via Workload Identity Federation, com a SA de
+  escrita `susep-ingest`, que nenhum outro workflow pode usar. Roda `python -m src.main`
   (scrape → pré-check barato → ingere só se mudou → `dbt build`). Sem arquivo
   novo, o `dbt build` ainda roda se o projeto dbt mudou desde o último, então um
   modelo ou seed mergeado chega aos marts em poucos dias. Manda por e-mail o que
@@ -470,9 +470,9 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
 - **`ci.yml`** — em push/PR: ruff + mypy + pytest + scan de segredos (gitleaks).
 - **Secrets/vars necessários:** secrets `ANTHROPIC_API_KEY` (ou
   `CLAUDE_CODE_OAUTH_TOKEN` — cobra na assinatura, ver abaixo),
-  `GCP_WIF_PROVIDER`, `GCP_AGENT_SA` (insights, read-only), `GCP_SA_KEY`
-  (ingestão, escrita), `BREVO_API_KEY`, `REPORT_EMAIL_FROM`,
-  `REPORT_EMAIL_TO`; variável `GCP_PROJECT_ID`.
+  `GCP_WIF_PROVIDER` (os dois workflows), `GCP_AGENT_SA` (insights, read-only),
+  `BREVO_API_KEY`, `REPORT_EMAIL_FROM`, `REPORT_EMAIL_TO`; variável
+  `GCP_PROJECT_ID`. Não há chave de conta de serviço.
 - **Cobrança por assinatura (opcional):** `claude setup-token` (plano Pro/Max)
   gera um token OAuth de ~1 ano; salvo como secret `CLAUDE_CODE_OAUTH_TOKEN`,
   ele **vence** a API key e os runs do agente passam a consumir a cota da
@@ -552,7 +552,7 @@ integration contract.
   steps log+skip while unset): not secrets, but operator PII kept out of
   the repo.
 - **Single-SA trade-off** — CI keeps the least-privilege split (insights runs
-  as the read-only `bq-agent-readonly` via WIF; ingest as `susep-ingest`).
+  as the read-only `bq-agent-readonly`, ingest as `susep-ingest`, both via WIF).
   On Airflow, both tasks run as the VM's single SA (`airflow-vm@`, ADC from
   the metadata server, no key files; data-side grants live in `infra/`), so
   the insights task technically holds write access it doesn't need. Accepted
@@ -564,7 +564,7 @@ integration contract.
 - Demais CSVs de fato do zip (resseguros, capitalização, previdência…); as
   tabelas de domínio/lookup já são ingeridas.
 - Camadas silver/gold no dbt e separação dev vs prod.
-- Migração do ingest para WIF (hoje usa chave JSON de SA) e alertas de Slack.
+- Alertas de Slack.
 
 ## Licença
 

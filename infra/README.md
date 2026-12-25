@@ -28,8 +28,10 @@ terraform plan
 
 ## Auth model
 
-ADC everywhere — no credentials in these files. Locally: your gcloud ADC. In
-CI: the `GCP_SA_KEY` service-account key (Etapa 3 may move this to WIF).
+ADC everywhere — no credentials in these files. Terraform runs by hand, with your
+gcloud ADC. The two workflows that reach GCP have no key either: each borrows its
+own SA through Workload Identity Federation (`wif.tf`), and only `ingest.yml` can
+borrow the one that writes.
 
 ## Critical rule — import, never recreate
 
@@ -46,7 +48,8 @@ Never let Terraform destroy-and-recreate a stateful resource.
 | 1 | Import: 3 datasets, 2 SAs, project IAM, dataset WRITER, reports bucket + IAM. `plan` no-op verificado (13 imported, 0 destroyed) | ✅ feito |
 | 1c | Import do WIF (pool `github-actions-pool` + provider `github-provider` + binding). `plan` no-op (3 imported, 0 changed) | ✅ feito |
 | 2 | Bucket GCS de dados (TF) + refactor boto3→GCS no pipeline; remove AWS (`boto3`, secrets `AWS_*`, `01_aws_s3.sh`). Pipeline single-cloud | ✅ feito |
-| 3 | (opcional) provider `github` p/ secrets; auth do ingest via WIF (aposenta `GCP_SA_KEY`) | a fazer |
+| 3 | Auth do ingest via WIF, só para o workflow `ingest` (aposenta `GCP_SA_KEY`) | ✅ feito |
+| 3b | (opcional) provider `github` p/ secrets | a fazer |
 | 4 | Remove bootstrap obsoletos (`04`/`05` → TF); infra = `terraform apply`; secrets AWS removidos. Bucket S3 mantido (arquivo) — deletar quando quiser | ✅ feito |
 | 5 | (opcional) `terraform plan` em PR (CI), workspaces dev/prod, drift detection | a fazer |
 
