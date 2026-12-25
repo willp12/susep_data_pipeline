@@ -84,6 +84,8 @@ def write_value(value: Any, code: str | None, where: str) -> str:
     """Print one value inside a sentence, with its unit."""
     if value is None:
         raise StoryError(f"{where} is NULL")
+    if isinstance(value, list | dict):
+        raise StoryError(f"{where} is an array or a struct; bring its values as rows and columns")
     if code is None:
         return _write_plain(value, where)
     style = parse_style(code)
