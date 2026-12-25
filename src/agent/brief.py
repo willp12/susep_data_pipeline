@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from src.agent.glossary import build_glossary
-from src.agent.history import build_history_digest
+from src.agent.history import build_history_digest, coverage_map, earlier_on
 from src.agent.proforma import render_portfolio_notes
-from src.agent.publisher import ReportStore
 from src.agent.story_tools import preview
 from src.story.corrections import Batch, render_corrections
 from src.story.edition import Edition
@@ -28,7 +28,9 @@ _MODES = {
         "with NEW queries: a finer cut, the driver behind it, a longer series, who is affected."
     ),
     "novo ângulo": (
-        "This run takes a **new angle**: a question the history below hasn't touched yet."
+        "This run takes a **new angle**: a question no edition has asked. Look in the map of "
+        "what was covered for a line or a group left alone for long, and pick the one where most "
+        "has changed. Whatever you pick, `search_reports` says what is already known about it."
     ),
 }
 
@@ -39,7 +41,7 @@ def build_system_prompt(
     mode: str,
     coverage: Coverage,
     today: date,
-    store: ReportStore,
+    manifest: Mapping[str, Any],
     pulse: Pulse,
     pending: Collection[Batch] = (),
 ) -> str:
@@ -51,6 +53,11 @@ def build_system_prompt(
     )
     page = " A page with them goes out in this edition; don't write one." if pending else ""
     lines, alerts = pulse.lines, pulse.alerts
+    said = ""
+    if alerts.rows:
+        said = "\n\nWhat earlier editions said on the lines in alert:\n\n" + earlier_on(
+            manifest, (row["linha"] for row in alerts.rows)
+        )
     sections = {
         "How to write a slide": GUIDE,
         f"This edition: {edition.name}": "\n\n".join(
@@ -62,16 +69,21 @@ def build_system_prompt(
             "of business: premium in 12 months, and the rates of the last 3 months next to what "
             f"is normal for that line.\n\n{preview(lines.rows)}\n\n`q{alerts.number}`, the "
             "alerts: rates far from normal, with a lot of money in the distance (`impacto`). The "
-            f"rule is in the glossary, under `fct_pulso`.\n\n{preview(alerts.rows)}"
+            f"rule is in the glossary, under `fct_pulso`.\n\n{preview(alerts.rows)}{said}"
         ),
         "Histórico de edições": (
             "Titles of the latest editions and the questions they left open. Move the analysis "
             "forward: a finding only comes back with a new month, a new cut or a cause.\n\n"
-            f"{build_history_digest(store=store)}"
+            f"{build_history_digest(manifest)}"
+        ),
+        "O que já foi coberto": (
+            "Every edition so far, by its titles: how many named each line of business, and the "
+            "last one that did. What came out before is known to the readers, so never call a "
+            f"subject new or forgotten if it is here.\n\n{coverage_map(manifest)}"
         ),
         "Correções de edições anteriores": (
             "These findings were published and are WRONG, even if a title above still shows them. "
-            f"Never build on them.{page}\n\n{render_corrections()}"
+            f"Never build on them.{page}\n\n{render_corrections(manifest)}"
         ),
         "Fusões e migrações de carteira": render_portfolio_notes(),
         "Glossário (dbt docs)": build_glossary(),

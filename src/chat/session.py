@@ -30,7 +30,7 @@ from claude_agent_sdk import (
 )
 
 from src.agent.glossary import build_glossary
-from src.agent.history import build_history_digest
+from src.agent.history import build_history_digest, coverage_map
 from src.agent.options import build_agent_options
 from src.agent.proforma import render_portfolio_notes
 from src.agent.providers import require_provider_credentials
@@ -67,6 +67,8 @@ def _tool_label(block: ToolUseBlock) -> str:
         return f"run_sql: {sql[:120]}{'…' if len(sql) > 120 else ''}"
     if name == "read_report":
         return f"read_report: {args.get('date', '?')}"
+    if name == "search_reports":
+        return f"search_reports: {args.get('about', '?')}"
     if name in {"describe_table", "sample_rows"}:
         return f"{name}: {args.get('dataset', '?')}.{args.get('table', '?')}"
     return name
@@ -98,13 +100,14 @@ def events_from_message(message: Any) -> list[ChatEvent]:
 def build_chat_system_prompt(store: ReportStore) -> str:
     base = _PROMPT_PATH.read_text(encoding="utf-8")
     glossary = build_glossary()
-    history = build_history_digest(store=store)
+    manifest = store.load_manifest()
     return (
         f"{base}\n\n"
         f"## Glossário (dbt docs)\n\n{glossary}\n\n"
         f"## Fusões e migrações de carteira\n\n{render_portfolio_notes()}\n\n"
-        f"## Correções de edições anteriores\n\n{render_corrections()}\n\n"
-        f"## Histórico de reports (datas e temas já cobertos)\n\n{history}\n"
+        f"## Correções de edições anteriores\n\n{render_corrections(manifest)}\n\n"
+        f"## Histórico de reports: os últimos\n\n{build_history_digest(manifest)}\n\n"
+        f"## Histórico de reports: o que já foi coberto\n\n{coverage_map(manifest)}\n"
     )
 
 

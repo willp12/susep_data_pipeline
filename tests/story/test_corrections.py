@@ -46,6 +46,15 @@ def test_a_batch_goes_out_once() -> None:
 
 
 def test_the_agent_reads_what_was_wrong_and_what_is_right() -> None:
-    text = render_corrections()
+    text = render_corrections({})
     assert "Prudential: foi publicado “+519% em 2025”; o correto é +19%" in text
-    assert text.count("\n- ") + 1 == sum(len(batch.items) for batch in load_batches())
+    assert len(text.splitlines()) == sum(len(batch.items) for batch in load_batches())
+
+
+def test_what_an_edition_corrected_joins_the_list() -> None:
+    found = {"edition": "2026-11-16", "said": "o Crédito quebrou", "shown": "O Crédito voltou"}
+    manifest = {"reports": [{"stem": "2026-11-16"}, {"stem": "2027-01-04", "retractions": [found]}]}
+    assert render_corrections(manifest).splitlines()[-1] == (
+        "- A edição 2026-11-16 publicou “o Crédito quebrou”. "
+        "A 2027-01-04 corrigiu: O Crédito voltou."
+    )

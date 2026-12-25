@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import re
 import tempfile
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from src.story.charts import resolve_chart
 from src.story.claims import Check, run_check
 from src.story.draft import ClosingDraft, ExhibitDraft, SlideDraft
 from src.story.results import Reader, Result, StoryError
+from src.story.retractions import Retraction, check_quote, erratum
 from src.story.text import fill
 
 # Words that claim something no single figure shows. In a headline they need a test.
@@ -68,6 +69,7 @@ class Page:
     slide: ContentSlide | SummarySlide
     queries: frozenset[int]
     checks: tuple[Check, ...] = ()
+    corrects: tuple[Retraction, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,13 @@ class Verdict:
     problems: tuple[str, ...] = ()
 
 
-def resolve_slide(draft: SlideDraft, results: Mapping[int, Result], coverage: Coverage) -> Verdict:
+def resolve_slide(
+    draft: SlideDraft,
+    results: Mapping[int, Result],
+    coverage: Coverage,
+    published: Callable[[str], str],
+) -> Verdict:
+    """``published`` returns the text of an earlier edition, for the slides that correct one."""
     reader = Reader(results)
     title = fill(draft.title, reader, "title")
     items = draft.panel.items if draft.panel else ()
@@ -102,8 +110,18 @@ def resolve_slide(draft: SlideDraft, results: Mapping[int, Result], coverage: Co
         ),
         "split": draft.split,
     }
+    for item in draft.corrects:
+        try:
+            check_quote(item, published)
+        except StoryError as error:
+            reader.problems.append(f"corrects: {error}")
+    if draft.corrects and not reader.problems:
+        reader.remarks.append(erratum(draft.corrects))
     headlines = [draft.title, *(item.heading for item in items)]
-    return _judge(ContentSlide, parts, draft, headlines, reader, coverage)
+    verdict = _judge(ContentSlide, parts, draft, headlines, reader, coverage)
+    if verdict.page:
+        return Verdict(replace(verdict.page, corrects=draft.corrects))
+    return verdict
 
 
 def resolve_summary(

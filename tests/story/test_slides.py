@@ -10,7 +10,7 @@ from tests.story._data import COVERAGE, RESULTS, closing, slide
 
 
 def _resolve(raw: dict[str, Any]) -> Verdict:
-    return resolve_slide(SlideDraft.model_validate(raw), RESULTS, COVERAGE)
+    return resolve_slide(SlideDraft.model_validate(raw), RESULTS, COVERAGE, str)
 
 
 def test_a_good_slide_comes_back_finished() -> None:

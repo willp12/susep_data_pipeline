@@ -31,6 +31,7 @@ from src.agent.sdk_tools import (
     run_logged,
     sample_rows_tool,
     search_news_tool,
+    search_reports_tool,
     tool_error,
     tool_result,
 )
@@ -161,7 +162,13 @@ def parsed(value: Any) -> dict[str, Any]:
     return content
 
 
-_READ_TOOLS = [describe_table_tool, sample_rows_tool, run_sql_tool, read_report_tool]
+_READ_TOOLS = [
+    describe_table_tool,
+    sample_rows_tool,
+    run_sql_tool,
+    search_reports_tool,
+    read_report_tool,
+]
 
 STORY_TOOLS = [
     full_name(name)

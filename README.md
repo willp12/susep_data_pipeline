@@ -71,8 +71,8 @@ flowchart LR
     FCT -->|"read-only tools"| CHAT
     RUN -->|"deck + text + SQL + log"| GCS
     RUN --> MAIL
-    GCS -.->|"manifest digest<br/>(continuity)"| RUN
-    GCS -.->|"digest + read_report"| CHAT
+    GCS -.->|"manifest<br/>(memory)"| RUN
+    GCS -.->|"memory + read_report"| CHAT
 
     PIPE -.->|"new period<br/>triggers report"| RUN
 
@@ -86,7 +86,7 @@ Design points:
   the curated fact table (built-in dedup, official names via the dims,
   pre-computed metrics).
 - **The GCS bucket is the source of truth for reports** — no reports in git;
-  `manifest.json` (dates + titles) gives runs cheap memory/continuity.
+  `manifest.json` (titles, open questions, corrections) gives runs cheap memory.
 - **Same core, two modes**: the weekly agent (one-shot) and the chat
   (multi-turn) share tools, gate, glossary, history and the provider toggle —
   Claude API or local LM Studio.
@@ -229,7 +229,7 @@ SUSEP publishes about once a month, so there are two editions:
   `premio_de_seguros` + `premio_emitido_cap` (insurance + capitalization).
   `premio_emitido2` is SUSEP's raw field, kept for traceability only.
 - **Tools (read-only):** `describe_table`, `sample_rows`, `run_sql` (mandatory
-  dry-run + ~1 GiB per-query cap) and `read_report`.
+  dry-run + ~1 GiB per-query cap), `search_reports` and `read_report`.
 - **Market pulse:** `susep_ses_marts.fct_pulso` compares the loss ratio, the
   commission and the growth of each line with what is normal for it: the median
   of the 36 earlier 3-month windows. An alert is a rate 3 robust deviations or
@@ -269,9 +269,21 @@ SUSEP publishes about once a month, so there are two editions:
 
 ### Cross-run memory (continuity)
 
-Every run receives a **digest** of previous editions (dates, slide titles and the
-questions they left open) in the prompt, and can pull a full one via
-`read_report`. Short editions alternate between two **modes**:
+The prompt of every run has three things about the past, all read from the
+titles in the **bucket's `manifest.json`** (one cheap GET per run):
+
+- the **latest ten editions**, with their titles and the questions they left
+  open;
+- a **map of what every edition covered**, by line of business and by group,
+  starting with the line left alone for longest. It keeps the agent from calling
+  new what came out months ago;
+- **what was already said on each line in alert**, so that the story moves on.
+
+Two tools reach the rest: `search_reports` finds every title on a line, a group
+or a word, and `read_report` brings a whole edition with its SQL.
+`src/agent/topics.py` has the names that tie a title to a line or a group.
+
+Short editions alternate between two **modes**:
 
 - **deep-dive** — digs into a thread from a previous edition, or
 - **new angle** — investigates something not yet covered.
@@ -279,14 +291,17 @@ questions they left open) in the prompt, and can pull a full one via
 Repeating a finding with the same framing is forbidden; revisiting a metric is
 only allowed when there is new information (a new month, a new cut, a cause).
 
-What an earlier edition got wrong is kept in `src/story/corrections.toml`. It is
-printed once, as a page of the next deck, and stays in the prompts of the agent
-and the chat, so the mistake isn't repeated.
+**Corrections.** Published editions are never rewritten. What they got wrong
+stays in the prompts of the agent, the reviewer and the chat, from two sources:
 
-The history comes from the **GCS bucket's `manifest.json`** (dates + titles;
-one cheap GET per run), and `read_report` downloads the report from the bucket
-— a published report is visible to the next run immediately, with no PR merge
-to wait for. Old in-repo reports enter the bucket via a one-off backfill:
+- `src/story/corrections.toml`, written by hand. Each batch is printed once, as a
+  page of the next deck.
+- the manifest, which records every slide that corrects an earlier edition. The
+  slide says so at the top and quotes the old finding in the footer, and the
+  code only accepts words that were really published.
+
+A published report is visible to the next run immediately, with no PR merge to
+wait for. Old in-repo reports enter the bucket via a one-off backfill:
 
 ```bash
 uv run python scripts/backfill_reports_to_gcs.py   # idempotent
@@ -323,16 +338,17 @@ decks/<year>/<stem>.pptx · .pdf · .json   # the deck, and its data and checks
 reports/<year>/<stem>.md                  # text version, read by the next runs and the chat
 queries/<year>/<stem>.sql.md              # the SQL of every query
 logs/<year>/<stem>.jsonl                  # run log
-manifest.json                             # index: edition, titles, open questions
+manifest.json                             # index: titles, open questions, corrections
 ```
 
 ## Analyst chat
 
 A multi-turn chat (`src/chat/`) for talking about the published reports and
-digging deeper: the agent receives the manifest digest (dates + titles), pulls
-full reports via `read_report` (with the appendix SQL) and runs fresh BigQuery
-queries — same tools, same default-deny gate and same provider toggle
-(Anthropic or local LM Studio) as the weekly agent.
+digging deeper: the agent has the same memory as the weekly one, finds what was
+published on a subject with `search_reports`, pulls full reports via
+`read_report` (with the appendix SQL) and runs fresh BigQuery queries — same
+tools, same default-deny gate and same provider toggle (Anthropic or local LM
+Studio).
 
 ```bash
 make chat-ui     # web UI (Streamlit, http://localhost:8501)

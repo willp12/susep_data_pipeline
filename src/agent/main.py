@@ -34,7 +34,7 @@ from claude_agent_sdk import ClaudeAgentOptions
 from src.agent.brief import build_system_prompt
 from src.agent.coverage import read_coverage
 from src.agent.emailer import send_report
-from src.agent.history import next_mode
+from src.agent.history import next_mode, read_report
 from src.agent.options import build_agent_options
 from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore, publish_run, reserve_stem
@@ -47,7 +47,7 @@ from src.agent.sdk_tools import get_query_log
 from src.agent.session import AgentSession
 from src.agent.story_tools import STORY_TOOLS, build_story_server, query_results, stop_unless
 from src.config import Settings, get_settings
-from src.story.corrections import corrections_page, pending_batches
+from src.story.corrections import corrections_page, pending_batches, render_corrections
 from src.story.edition import EDITIONS, FULL, plan_edition
 from src.story.markdown import write_deck
 from src.story.pulse import pulse_page
@@ -61,7 +61,11 @@ _USER_PROMPT = "Escreva a edição de hoje, do primeiro ao último slide, e fech
 
 
 async def _write_and_review(
-    story: Storyline, options: ClaudeAgentOptions, settings: Settings, review_budget_usd: float
+    story: Storyline,
+    options: ClaudeAgentOptions,
+    settings: Settings,
+    review_budget_usd: float,
+    corrections: str,
 ) -> tuple[AgentSession, Outcome]:
     """One agent writes the deck, another reviews it, and the first one fixes it.
 
@@ -72,7 +76,7 @@ async def _write_and_review(
         await author.tell(_USER_PROMPT)
         if not story.publishable:
             raise UnfinishedDeckError(f"{story.missing} ({author.trouble or author.answer[-500:]})")
-        review = await review_deck(story, author, settings, review_budget_usd)
+        review = await review_deck(story, author, settings, review_budget_usd, corrections)
     if not story.publishable:
         raise UnfinishedDeckError(f"the reviewer refused slides {review.dropped}. {story.missing}")
     if not story.closed:
@@ -103,7 +107,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
     mode = "panorama" if due is FULL else next_mode(manifest)
     pending = pending_batches(manifest)
 
-    story = Storyline(due, coverage, query_results)
+    story = Storyline(due, coverage, query_results, lambda stem: read_report(stem, store=store))
     server = build_story_server(story)  # starts the query log, where the pulse comes first
     pulse = read_pulse(coverage.latest_month)
     story.appendix = [
@@ -118,7 +122,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
             mode=mode,
             coverage=coverage,
             today=today,
-            store=store,
+            manifest=manifest,
             pulse=pulse,
             pending=pending,
         ),
@@ -138,7 +142,9 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
         provider=settings.agent_provider,
         dry_run=dry_run,
     )
-    author, review = await _write_and_review(story, options, settings, budget_usd * BUDGET_SHARE)
+    author, review = await _write_and_review(
+        story, options, settings, budget_usd * BUDGET_SHARE, render_corrections(manifest)
+    )
 
     deck = story.deck(review.in_words())
     # Read again: this run took minutes, and another one may have published.
@@ -180,6 +186,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
             "titles": [page.slide.title for page in story.pages],
             "questions": story.questions,
             "corrections": [batch.id for batch in pending],
+            "retractions": story.retractions,
         },
     )
 

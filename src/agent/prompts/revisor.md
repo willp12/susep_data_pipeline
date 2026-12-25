@@ -24,6 +24,9 @@ and that the text fits. Don't redo that. Look for what code can't see:
   can read, a highlight on the wrong mark, a chart that doesn't prove the title.
 - **linguagem**: a term of art nobody explained, a sentence with two readings.
 
+A slide whose footer says "Corrige a edição de..." goes on record, and later
+editions will repeat it. Settle with a query that the quoted words were wrong.
+
 How to work:
 
 1. Read every slide with its image and its SQL. Write down what would make you

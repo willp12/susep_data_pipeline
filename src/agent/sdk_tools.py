@@ -23,7 +23,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from src.agent.history import read_report
+from src.agent.history import read_report, search_reports
 from src.agent.tools import describe_table, run_sql, sample_rows, search_news
 from src.agent.tools.bq_query import NonReadOnlyQueryError, QueryTooExpensiveError
 from src.config import get_settings
@@ -180,6 +180,19 @@ async def read_report_tool(args: dict[str, Any]) -> dict[str, Any]:
 
 
 @tool(
+    "search_reports",
+    "Titles already published on a line of business, a group or a word, in every edition, the "
+    "latest first. Use it to find which report to read, and before calling a subject new.",
+    {"about": Annotated[str, 'One subject: "Garantia", "Tokio Marine", "resseguro"']},
+)
+async def search_reports_tool(args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return tool_result(search_reports(str(args["about"])))
+    except Exception as exc:
+        return tool_error(f"search_reports failed: {exc}")
+
+
+@tool(
     "search_news",
     "Search recent Brazil-focused web news about an insurer/group/market theme "
     "(partnerships, M&A, regulation, distribution deals) via Tavily. WRITE THE "
@@ -236,7 +249,13 @@ def full_name(tool_name: str) -> str:
 
 # The gate allows search_news even when it isn't registered (no key): a tool
 # that isn't registered doesn't exist for the model, so this is safe.
-_TOOLS = [describe_table_tool, sample_rows_tool, run_sql_tool, read_report_tool]
+_TOOLS = [
+    describe_table_tool,
+    sample_rows_tool,
+    run_sql_tool,
+    search_reports_tool,
+    read_report_tool,
+]
 ALLOWED_TOOLS = [full_name(t.name) for t in (*_TOOLS, search_news_tool)]
 
 

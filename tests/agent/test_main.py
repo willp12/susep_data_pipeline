@@ -11,7 +11,15 @@ import src.agent.report as report
 import src.agent.story_tools as story_tools
 from src.deck.render import RenderError
 from src.story.corrections import load_batches
-from tests.agent._run import Harness, open_deck, queries
+from tests.agent._fakes import Script, Tools
+from tests.agent._run import Harness, call, open_deck, queries, waterfall
+from tests.story._data import closing, slide
+
+
+def _prompt(script: Script) -> str:
+    given = script.options and script.options.system_prompt
+    assert isinstance(given, dict)
+    return Path(given["path"]).read_text(encoding="utf-8")
 
 
 def test_an_edition_is_published_and_emailed(harness: Harness) -> None:
@@ -69,10 +77,7 @@ def test_the_session_is_limited_to_the_edition(harness: Harness) -> None:
     assert options.effort == "high"
     assert options.max_budget_usd == 1.5  # half the cap, for a short edition
     assert options.allowed_tools == story_tools.STORY_TOOLS
-    given = options.system_prompt
-    assert isinstance(given, dict)
-    prompt = Path(given["path"]).read_text(encoding="utf-8")
-    assert "This edition takes 2 to 3 slides" in prompt
+    assert "This edition takes 2 to 3 slides" in _prompt(harness.author)
 
 
 def test_the_pulse_goes_out_in_every_edition(harness: Harness) -> None:
@@ -85,10 +90,7 @@ def test_the_pulse_goes_out_in_every_edition(harness: Harness) -> None:
 
 def test_the_author_starts_from_the_alerts(harness: Harness) -> None:
     harness.run()
-    given = harness.author.options and harness.author.options.system_prompt
-    assert isinstance(given, dict)
-    prompt = Path(given["path"]).read_text(encoding="utf-8")
-    section = prompt.split("## Pulso do mercado")[1].split("\n## ")[0]
+    section = _prompt(harness.author).split("## Pulso do mercado")[1].split("\n## ")[0]
     assert "`q2`, the alerts" in section
     assert "Crédito | sinistralidade | 2.03 | 0.657" in section
 
@@ -104,6 +106,33 @@ def test_pending_corrections_go_out_once(harness: Harness) -> None:
     harness.run()
     assert harness.entry["corrections"] == []
     assert "Caixa, VGBL" not in harness.text
+
+
+def test_what_an_edition_corrects_is_remembered(harness: Harness) -> None:
+    harness.store.save_manifest(
+        {"reports": [{"stem": "2026-06-20", "report_path": "old.md", "titles": ["Danos parou"]}]}
+    )
+    harness.store.objects["old.md"] = "## 1. A sinistralidade de Danos **parou de subir**"
+    said = {"edition": "2026-06-20", "said": "A sinistralidade de Danos parou de subir"}
+
+    async def corrects(tools: Tools, message: str) -> None:
+        await queries(tools)
+        await call(tools, "submit_slide", position=1, slide=slide(corrects=[said]))
+        await call(tools, "submit_slide", position=2, slide=waterfall())
+        await call(tools, "close_deck", closing=closing())
+
+    harness.author.turns = [corrects]
+    harness.run()
+    assert "Corrige a edição de 20/06/2026: “A sinistralidade de Danos parou" in harness.text
+    title = harness.entry["titles"][0]
+    assert harness.entry["retractions"] == [{**said, "shown": title}]
+
+    second = Harness()
+    harness.author, harness.reviewer = second.author, second.reviewer
+    harness.run()
+    assert harness.entry["retractions"] == []
+    for script in (harness.author, harness.reviewer):
+        assert f"A edição 2026-06-20 publicou “{said['said']}”" in _prompt(script)
 
 
 def test_dry_run_only_writes_local_files(harness: Harness, tmp_path: Path) -> None:

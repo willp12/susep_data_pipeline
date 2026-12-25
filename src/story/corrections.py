@@ -1,8 +1,10 @@
 """Corrections to editions already published.
 
-Past editions are never rewritten: what they got wrong goes on a page of the
-next one. The writing agent also gets the list, because the titles of those
-editions are in its history and would mislead it again.
+Past editions are never rewritten. What a person found goes in
+``corrections.toml`` and on a page of the next edition; what an agent finds goes
+on the slide that proves it (see ``retractions``) and in the manifest. Every
+agent reads both lists, because the titles of the old editions are in its
+history and would mislead it again.
 """
 
 from __future__ import annotations
@@ -100,11 +102,18 @@ def _days(stems: Iterable[str]) -> str:
     return ", ".join(dict.fromkeys(f"{day:%d/%m}" for day in days))
 
 
-def render_corrections() -> str:
-    """The same list for the agent's system prompt."""
-    return "\n".join(
+def render_corrections(manifest: Mapping[str, Any]) -> str:
+    """Everything known to be wrong, for the system prompts."""
+    found_by_people = [
         f"- {item.topic}: foi publicado “{item.said}”; o correto é {item.shown}. {item.why}. "
         f"(edições {', '.join(item.editions)})"
         for batch in load_batches()
         for item in batch.items
-    )
+    ]
+    found_by_agents = [
+        f"- A edição {item['edition']} publicou “{item['said']}”. "
+        f"A {entry['stem']} corrigiu: {item['shown']}."
+        for entry in manifest.get("reports", [])
+        for item in entry.get("retractions") or ()
+    ]
+    return "\n".join([*found_by_people, *found_by_agents])

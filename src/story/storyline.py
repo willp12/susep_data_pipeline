@@ -7,7 +7,7 @@ ones that pass get in, so whatever this object holds can be published.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -20,6 +20,7 @@ from src.story.edition import Edition
 from src.story.markdown import write_page
 from src.story.method import method_page
 from src.story.results import Reader, Result, StoryError
+from src.story.retractions import label
 from src.story.review import SUMMARY
 from src.story.slides import Coverage, Page, Verdict, explain, resolve_slide, resolve_summary
 
@@ -55,16 +56,23 @@ class UnfinishedDeckError(RuntimeError):
     """The run ended without enough accepted slides to publish."""
 
 
+def _nothing_published(edition: str) -> str:
+    raise FileNotFoundError(edition)
+
+
 class Storyline:
     def __init__(
         self,
         edition: Edition,
         coverage: Coverage,
         results: Callable[[], Mapping[int, Result]],
+        published: Callable[[str], str] = _nothing_published,
     ) -> None:
+        """``published`` returns the text of an earlier edition."""
         self.edition = edition
         self.coverage = coverage
         self.results = results
+        self.published = published
         self.appendix: Sequence[Page] = ()  # written by code, printed after the agent's slides
         self._pages: dict[int, Page] = {}
         self._drafts: dict[int, dict[str, Any]] = {}
@@ -136,7 +144,7 @@ class Storyline:
             draft = SlideDraft.model_validate(raw)
         except ValidationError as error:
             return Verdict(problems=tuple(explain(error)))
-        return resolve_slide(draft, self.results(), self.coverage)
+        return resolve_slide(draft, self.results(), self.coverage, self.published)
 
     def _cover_bars(self, draft: CoverDraft) -> tuple[float, ...]:
         reader = Reader(self.results())
@@ -180,6 +188,15 @@ class Storyline:
     @property
     def questions(self) -> list[str]:
         return list(self._closing[1].questions) if self._closing else []
+
+    @property
+    def retractions(self) -> list[dict[str, str]]:
+        """What this edition corrects in earlier ones, for the manifest."""
+        return [
+            {**item.model_dump(), "shown": page.slide.title}
+            for page in self.pages
+            for item in page.corrects
+        ]
 
     @property
     def publishable(self) -> bool:
@@ -256,9 +273,10 @@ def _month_in_full(day: date) -> str:
 
 
 def _number_section(page: Page, sections: Sequence[str]) -> Page:
-    number = sections.index(page.slide.tracker) + 1
-    slide = page.slide.model_copy(update={"tracker": f"{number}  {page.slide.tracker}"})
-    return Page(slide, page.queries, page.checks)
+    tracker = f"{sections.index(page.slide.tracker) + 1}  {page.slide.tracker}"
+    if page.corrects:
+        tracker += f" · {label(page.corrects)}"
+    return replace(page, slide=page.slide.model_copy(update={"tracker": tracker}))
 
 
 def _titles_as_summary(pages: Sequence[Page], coverage: Coverage) -> Page:

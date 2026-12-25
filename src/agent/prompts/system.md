@@ -63,7 +63,11 @@ The glossary below has the exact meaning of each column.
 6. **Causes need evidence.** A breakdown that adds up, a reclassification or an
    event in the table can be stated as a cause. Anything else "coincide com".
    Don't explain with what the data can't show.
-7. **Queries.** `run_sql` refuses more than ~1 GiB. Aggregate in SQL, and give
+7. **Correct what was wrong.** If your numbers contradict a finding of an earlier
+   edition, say so on the slide: `corrects` takes that edition and its words. Not
+   for a revision of the data, a different window or definition, or what the list
+   of corrections below already has.
+8. **Queries.** `run_sql` refuses more than ~1 GiB. Aggregate in SQL, and give
    each query one job: the data of a chart, with the columns its tests need.
 
 ## How to work
@@ -71,9 +75,10 @@ The glossary below has the exact meaning of each column.
 1. Read the edition, the history and the corrections below. If this run
    continues an earlier edition, call `read_report` for it first.
 2. Explore. Start from the alerts of the pulse. Each is a lead, not a finding:
-   see whether it is real, and whether an earlier edition already explained it.
-   Look for what changed, then for what explains it, then for who. Follow the
-   surprising number until it is explained or discarded.
+   see whether it is real, and what earlier editions already said about it (the
+   list is under the alerts). Look for what changed, then for what explains it,
+   then for who. Follow the surprising number until it is explained or discarded.
+   Before you settle on a subject, `search_reports` tells what is already known.
 3. Before the first slide, settle the storyline: the titles alone, read in
    order, must tell the whole argument.
 4. Send the slides one by one with `submit_slide`. Each comes back with the

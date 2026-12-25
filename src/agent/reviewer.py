@@ -35,7 +35,6 @@ from src.config import Settings
 from src.deck.builder import build_deck
 from src.deck.render import RenderError, to_images, to_pdf
 from src.deck.spec import Deck
-from src.story.corrections import render_corrections
 from src.story.draft import describe
 from src.story.markdown import write_page
 from src.story.review import SUMMARY, Finding, Review, read_review, write_findings
@@ -144,18 +143,24 @@ class _Desk:
 
 
 async def review_deck(
-    story: Storyline, author: AgentSession, settings: Settings, max_budget_usd: float
+    story: Storyline,
+    author: AgentSession,
+    settings: Settings,
+    max_budget_usd: float,
+    corrections: str,
 ) -> Outcome:
     """Have the deck reviewed and fixed, for up to ``_ROUNDS`` rounds.
 
-    What the reviewer still refuses at the end is dropped. A review that breaks
-    down doesn't stop the edition, but the deck says it had none.
+    ``corrections`` are the errors of earlier editions, as examples. What the
+    reviewer still refuses at the end is dropped. A review that breaks down
+    doesn't stop the edition, but the deck says it had none.
     """
     desk, outcome = _Desk(), Outcome()
     seen: dict[int, Page] = {}
     refused: Collection[int] = ()
     try:
-        async with AgentSession("reviewer", _options(settings, desk, max_budget_usd)) as reviewer:
+        options = _options(settings, desk, max_budget_usd, corrections)
+        async with AgentSession("reviewer", options) as reviewer:
             for attempt in range(1, _ROUNDS + 1):
                 sheets = story.sheets()
                 asked = [n for n, page in sheets.items() if page != seen.get(n) or n in refused]
@@ -295,13 +300,15 @@ def _draw(deck: Deck) -> list[bytes]:
             return []
 
 
-def _options(settings: Settings, desk: _Desk, max_budget_usd: float) -> ClaudeAgentOptions:
+def _options(
+    settings: Settings, desk: _Desk, max_budget_usd: float, corrections: str
+) -> ClaudeAgentOptions:
     tools = desk.tools()
     sections = {
         "How to answer": f"```ts\n{describe(Review)}\n```",
         "Fusões e migrações de carteira": render_portfolio_notes(),
         "Correções de edições anteriores": (
-            "Findings like these were published and are WRONG.\n\n" + render_corrections()
+            "Findings like these were published and are WRONG.\n\n" + corrections
         ),
         "Glossário (dbt docs)": build_glossary(),
     }

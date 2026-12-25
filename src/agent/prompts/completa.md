@@ -12,4 +12,6 @@ or 8 slides, from 10 to 20 queries:
 - **O que observar**, the last slide. A `words` table with 3 to 5 indicators:
   "Indicador", "Hoje", "Gatilho" and "O que muda na leitura". "Hoje" points to
   query cells, and the trigger is a level you chose and can defend, not a
-  forecast.
+  forecast. If the last full edition had this table, `read_report` it and start
+  from there: the title says which triggers were hit, and the ones that stopped
+  mattering leave.

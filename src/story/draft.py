@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from src.deck.spec import Model, Panel
 from src.story.claims import Check
+from src.story.retractions import Retraction
 
 Tone = Literal["primary", "alert", "context", "light", "deep", "amber"]
 DateName = Literal["mes", "tri"]
@@ -196,6 +197,9 @@ class SlideDraft(Model):
     split: float = Field(default=0.5, ge=0.3, le=0.7, description="width of the first of two")
     note: str = Field(default="", description="definition or caveat, printed before the source")
     checks: tuple[Check, ...] = Field(min_length=1, max_length=8)
+    corrects: tuple[Retraction, ...] = Field(
+        default=(), max_length=2, description="only if it proves an earlier edition wrong"
+    )
 
     @model_validator(mode="after")
     def _marimekko_alone(self) -> Self:
