@@ -46,6 +46,21 @@ page with the market's pulse, the method page and the PDF.
 - `susep_ses_marts.fct_pulso` compares the loss ratio, commission and growth of
   each `linha` with what is normal for it, month by month. The section "Pulso do
   mercado" has the latest month.
+- Four more tables, also in `susep_ses_marts`, answer what premium and claims of
+  the market can't. Use them when the story needs them, or as the story itself.
+  - `fct_uf`: premium and claims by state and region, line and insurer. Where a
+    line grows, or where its claims come from. It has no earned premium: say
+    "sinistros sobre prêmio", never "sinistralidade".
+  - `fct_solvencia`: the capital of each insurer against the regulatory minimum.
+    One below it is not insolvent: say the month, the ratio and for how long.
+  - `fct_provisoes`: what insurers set aside for claims and benefits they owe, by
+    ramo, and what they expect back from reinsurers.
+  - `fct_vgbl`: what clients put in and take out of VGBL, what they move between
+    companies, and the balance. The premium of VGBL is only the first of these.
+  - Capital, provisions and the balance of VGBL are photographs at the end of
+    each month: compare two of them, never add them up.
+  - Each comes from its own files of SUSEP, which can be a month behind
+    `fct_seguros`: check the last month before you compare.
 - `susep_ses_marts.dim_evento_carteira` lists mergers and books that changed
   hands (also in the section "Fusões e migrações de carteira").
 - `susep_ses_staging.stg_ses_seguros` and `susep_ses_bronze.ses_seguros` keep

@@ -44,12 +44,12 @@ flowchart LR
 
     subgraph ARM["Storage"]
         S3[("GCS {project}-susep-ses-data<br/>raw zip + parquet")]
-        BRZ[("BigQuery bronze<br/>ses_seguros · dims ·<br/>ingestion_log")]
+        BRZ[("BigQuery bronze<br/>ses_seguros · 10 other tables<br/>of the zip · ingestion_log")]
     end
 
     subgraph TRA["Transformation<br/>(dbt build)"]
-        STG[("staging<br/>stg_ses_seguros")]
-        FCT[("marts<br/>fct_seguros + dims →<br/>fct_indicadores → fct_pulso")]
+        STG[("staging<br/>typed views")]
+        FCT[("marts<br/>fct_seguros + dims →<br/>fct_indicadores → fct_pulso<br/>fct_uf · fct_solvencia ·<br/>fct_provisoes · fct_vgbl")]
     end
 
     subgraph SRV["Serving — analytics"]
@@ -86,6 +86,11 @@ Design points:
   agent, its reviewer and the chat read it ready in `fct_indicadores`. Behind it
   is the curated fact table, `fct_seguros` (built-in dedup, official names via
   the dims).
+- **One zip, eleven tables**: `ses_seguros` keeps every load, and the other ten
+  hold the newest zip only. Each of those has a label with the zip it came from,
+  and a run loads the ones that are behind (`src/bronze/unzip_tables.py`). So a
+  table added to the pipeline gets its data on the next run, without waiting for
+  SUSEP to publish, and one bad file doesn't hold back the rest.
 - **The GCS bucket is the source of truth for reports** — no reports in git;
   `manifest.json` (titles, open questions, corrections) gives runs cheap memory.
 - **Same core, two modes**: the weekly agent (one-shot) and the chat
@@ -215,7 +220,18 @@ SUSEP publishes about once a month, so there are two editions:
 - **Deterministic names:** the fct carries `branch_name`, `ramo_group_name`,
   `entity_name` and `economic_group_name` (joins from the `dim_*` tables), so
   the agent never has to guess labels. The dims come from the SES domain
-  tables, loaded by `uv run python -m src.bronze.unzip_dims <zip>`.
+  tables.
+- **Beyond premium and claims**, four marts from other files of the zip:
+  - `fct_uf`: premium and claims by state;
+  - `fct_solvencia`: the capital of each insurer against the regulatory minimum
+    (Resolução CNSP 432/2021);
+  - `fct_provisoes`: technical provisions, and what reinsurers owe of them;
+  - `fct_vgbl`: contributions, withdrawals, transfers between companies and
+    balance.
+
+  They were checked against something else that SUSEP publishes: premium by state
+  adds up to the fact table, provisions to the balance sheets, and the balance of
+  VGBL to its flows. `dbt` tests repeat the first and the last on every build.
 - **CNSeg taxonomy:** besides SUSEP's own grouping of insurance lines, the fct
   carries `cnseg_segmento` / `cnseg_grupo_1` / `cnseg_grupo_2` (via
   `dim_cnseg`), a curated crosswalk maintained in the seed
@@ -283,14 +299,15 @@ titles in the **bucket's `manifest.json`** (one cheap GET per run):
 
 - the **latest ten editions**, with their titles and the questions they left
   open;
-- a **map of what every edition covered**, by line of business and by group,
-  starting with the line left alone for longest. It keeps the agent from calling
-  new what came out months ago;
+- a **map of what every edition covered**: lines of business, subjects such as
+  states or solvency, and groups, starting with what was left alone for longest.
+  It keeps the agent from calling new what came out months ago;
 - **what was already said on each line in alert**, so that the story moves on.
 
 Two tools reach the rest: `search_reports` finds every title on a line, a group
 or a word, and `read_report` brings a whole edition with its SQL.
-`src/agent/topics.py` has the names that tie a title to a line or a group.
+`src/agent/topics.py` has the names that tie a title to a line, a subject or a
+group.
 
 Short editions alternate between two **modes**:
 
@@ -481,7 +498,7 @@ susep-ses-pipeline/
 │   ├── deck/                     # slide engine: deck spec → editable .pptx → PDF
 │   └── chat/                     # multi-turn analyst chat (CLI + Streamlit)
 ├── dbt/
-│   ├── models/                   # staging (view) + marts (fct_seguros, fct_indicadores, fct_pulso + dims)
+│   ├── models/                   # staging (typed views) + marts (facts, indicators, pulse + dims)
 │   ├── seeds/                    # CNSeg lines crosswalk, pro forma groups, portfolio events
 │   └── macros/                   # definitions of the metrics, br_to_numeric, generate_schema_name
 ├── reports/                      # local run scratch (source of truth = GCS bucket)

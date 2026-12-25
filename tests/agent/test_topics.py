@@ -4,13 +4,13 @@ from pathlib import Path
 import pytest
 
 from src.agent.proforma import load_insurers
-from src.agent.topics import _ALIASES, LINES, groups_in, lines_in
+from src.agent.topics import _ALIASES, LINES, SUBJECTS, groups_in, topics_in
 
-_MART = Path(__file__).parents[2] / "dbt" / "models" / "marts" / "dim_cnseg.sql"
+_MARTS = Path(__file__).parents[2] / "dbt" / "models" / "marts"
 
 
 def test_the_lines_are_the_ones_of_the_mart() -> None:
-    sql = _MART.read_text(encoding="utf-8")
+    sql = (_MARTS / "dim_cnseg.sql").read_text(encoding="utf-8")
     case = sql[sql.index("    case") : sql.index("end as linha")]
     named = re.findall(r"(?:then|else) '([^']+)'", case)
     passed_on = [name for names in re.findall(r"in \(([^)]+)\)", case) for name in names.split(",")]
@@ -19,7 +19,34 @@ def test_the_lines_are_the_ones_of_the_mart() -> None:
 
 @pytest.mark.parametrize("line", LINES)
 def test_a_line_answers_to_its_own_name(line: str) -> None:
-    assert lines_in(f"O prêmio de {line} caiu") == {line}
+    assert topics_in(f"O prêmio de {line} caiu") == {line}
+
+
+@pytest.mark.parametrize("subject", SUBJECTS)
+def test_so_does_a_subject(subject: str) -> None:
+    assert subject in topics_in(subject)
+
+
+@pytest.mark.parametrize(
+    ("title", "topics"),
+    [
+        ("No Paraná, os sinistros de Rural passaram do prêmio", {"Estados", "Rural"}),
+        ("O Nordeste cresceu o dobro do Sul", {"Estados"}),
+        ("Sul América cresce para 5º lugar", set()),
+        ("Aliança da Bahia dobra de tamanho", set()),
+        ("Três seguradoras estão abaixo do capital mínimo", {"Solvência"}),
+        ("Os resgates levaram o que o VGBL captou", {"Captação do VGBL", "VGBL"}),
+        ("RC Geral libera R$ 209 mi em reservas", {"Provisões", "Responsabilidade civil"}),
+    ],
+)
+def test_subjects_cut_across_the_lines(title: str, topics: set[str]) -> None:
+    assert topics_in(title) == topics
+
+
+def test_every_region_of_the_mart_is_recognised() -> None:
+    sql = (_MARTS / "fct_uf.sql").read_text(encoding="utf-8")
+    for region in re.findall(r"then '([^']+)'", sql):
+        assert topics_in(f"O {region} cresceu") == {"Estados"}
 
 
 @pytest.mark.parametrize(
@@ -39,7 +66,7 @@ def test_a_line_answers_to_its_own_name(line: str) -> None:
     ],
 )
 def test_the_first_editions_named_lines_by_ramo(title: str, lines: set[str]) -> None:
-    assert lines_in(title) == lines
+    assert topics_in(title) == lines
 
 
 @pytest.mark.parametrize(

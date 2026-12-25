@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from src.agent.publisher import ReportStore
-from src.agent.topics import LINES, groups_in, lines_in
+from src.agent.topics import LINES, SUBJECTS, groups_in, topics_in
 from src.story.text import plain
 
 # Matches YYYY-MM-DD and same-day reruns YYYY-MM-DD_2, _3, …
@@ -73,21 +73,21 @@ def _titles(manifest: Mapping[str, Any]) -> list[tuple[str, str]]:
 
 
 def coverage_map(manifest: Mapping[str, Any]) -> str:
-    """Every line of business, the one left alone for longest first, then the groups."""
-    lines: dict[str, list[tuple[str, str]]] = {line: [] for line in LINES}
+    """Every line and subject, the one left alone for longest first, then the groups."""
+    topics: dict[str, list[tuple[str, str]]] = {topic: [] for topic in LINES | SUBJECTS}
     groups: dict[str, list[str]] = defaultdict(list)
     for stem, title in _titles(manifest):
-        for line in lines_in(title):
-            lines[line].append((stem, title))
+        for topic in topics_in(title):
+            topics[topic].append((stem, title))
         for group in groups_in(title):
             groups[group].append(stem)
     rows = []
-    for line, found in sorted(lines.items(), key=lambda item: item[1][:1]):
+    for topic, found in sorted(topics.items(), key=lambda item: item[1][:1]):
         if not found:
-            rows.append(f"- {line}: nunca")
+            rows.append(f"- {topic}: nunca")
             continue
         editions, (latest, title) = len({stem for stem, _ in found}), found[0]
-        rows.append(f"- {line}: edições {editions}, a última {latest}, “{title}”")
+        rows.append(f"- {topic}: edições {editions}, a última {latest}, “{title}”")
     named = sorted(((len(set(stems)), stems[0], group) for group, stems in groups.items()))
     ranking = "; ".join(f"{group} {count} ({latest})" for count, latest, group in named[::-1])
     return "\n".join([*rows, "", f"Grupos, em quantas edições e a última: {ranking or 'nenhum'}"])
@@ -95,12 +95,12 @@ def coverage_map(manifest: Mapping[str, Any]) -> str:
 
 def titles_about(manifest: Mapping[str, Any], subject: str) -> list[str]:
     """Every title on a line, a group or a word, the latest first."""
-    topics = lines_in(subject) | groups_in(subject)
+    topics = topics_in(subject) | groups_in(subject)
     word = plain(subject)
     return [
         f"{stem}: {title}"
         for stem, title in _titles(manifest)
-        if (topics <= lines_in(title) | groups_in(title) if topics else word in plain(title))
+        if (topics <= topics_in(title) | groups_in(title) if topics else word in plain(title))
     ]
 
 

@@ -1,4 +1,4 @@
-"""What a title is about: the lines of business and the groups it names.
+"""What a title is about: the lines of business, the other subjects and the groups it names.
 
 The long memory of the agents rests on this. The manifest has the titles of
 every edition, so reading them says what was covered, without a new file to
@@ -37,6 +37,17 @@ LINES = {
     r"|Aeron\w+|Aviação|DPVAT|Capitalização",
 }
 
+# Subjects that cut across the lines, each with a mart of its own.
+SUBJECTS = {
+    "Estados": r"Estados?|Regi(?:ão|ões)|Norte|Nordeste|Centro-Oeste|Sudeste|Sul(?! Am)"
+    r"|Acre|Alagoas|Amapá|Amazonas|(?<!Aliança da )Bahia|Ceará|Distrito Federal|Espírito Santo"
+    r"|Goiás|Maranhão|Mato Grosso|Minas Gerais|Pará|Paraíba|Paraná|Pernambuco|Piauí"
+    r"|Rio de Janeiro|Rondônia|Roraima|Santa Catarina|São Paulo|Sergipe|Tocantins",
+    "Solvência": r"Solvência|Capital (?:mínimo|regulatório)",
+    "Provisões": r"Provis(?:ão|ões)|Reservas?",
+    "Captação do VGBL": r"Captação|Resgates?|Portabilidade",
+}
+
 # Other names the groups of `pro_forma_group` went by in the first editions.
 _ALIASES = {
     "Aliança do Brasil": "Brasilseg",
@@ -55,8 +66,10 @@ _ALIASES = {
 }
 
 
-def lines_in(text: str) -> set[str]:
-    return {line for line, names in LINES.items() if re.search(rf"\b(?:{names})\b", text, re.I)}
+def topics_in(text: str) -> set[str]:
+    """Lines and subjects named in the text."""
+    topics = LINES | SUBJECTS
+    return {topic for topic, names in topics.items() if re.search(rf"\b(?:{names})\b", text, re.I)}
 
 
 def groups_in(text: str) -> set[str]:

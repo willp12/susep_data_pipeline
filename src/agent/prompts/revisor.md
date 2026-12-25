@@ -19,7 +19,8 @@ and that the text fits. Don't redo that. Look for what code can't see:
   a boom from almost nothing, "o mercado" for one line.
 - **número**: the SQL measures something other than what the text says. Look at
   the window, the filters, ramos left out, the denominator (written or earned
-  premium), and sums that count something twice.
+  premium), and sums that count something twice, such as the months of a balance
+  (capital, provisions, the funds of VGBL).
 - **visual**: look at the image. Names that collide or are cut, figures nobody
   can read, a highlight on the wrong mark, a chart that doesn't prove the title.
 - **linguagem**: a term of art nobody explained, a sentence with two readings. The

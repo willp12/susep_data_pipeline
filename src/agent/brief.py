@@ -28,9 +28,9 @@ _MODES = {
         "with NEW queries: a finer cut, the driver behind it, a longer series, who is affected."
     ),
     "novo ângulo": (
-        "This run takes a **new angle**: a question no edition has asked. Look in the map of "
-        "what was covered for a line or a group left alone for long, and pick the one where most "
-        "has changed. Whatever you pick, `search_reports` says what is already known about it."
+        "This run takes a **new angle**: a question no edition has asked. Look in the map of what "
+        "was covered for a line, a subject or a group left alone for long, and pick the one where "
+        "most has changed. Whatever you pick, `search_reports` says what is already known about it."
     ),
 }
 
@@ -77,9 +77,9 @@ def build_system_prompt(
             f"{build_history_digest(manifest)}"
         ),
         "O que já foi coberto": (
-            "Every edition so far, by its titles: how many named each line of business, and the "
-            "last one that did. What came out before is known to the readers, so never call a "
-            f"subject new or forgotten if it is here.\n\n{coverage_map(manifest)}"
+            "Every edition so far, by its titles: how many named each line of business and each "
+            "of the other subjects, and the last one that did. What came out before is known to "
+            f"the readers, so never call it new or forgotten.\n\n{coverage_map(manifest)}"
         ),
         "Correções de edições anteriores": (
             "These findings were published and are WRONG, even if a title above still shows them. "

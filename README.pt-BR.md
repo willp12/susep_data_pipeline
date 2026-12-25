@@ -42,12 +42,12 @@ flowchart LR
 
     subgraph ARM["Armazenamento"]
         S3[("GCS {project}-susep-ses-data<br/>raw zip + parquet")]
-        BRZ[("BigQuery bronze<br/>ses_seguros · dims ·<br/>ingestion_log")]
+        BRZ[("BigQuery bronze<br/>ses_seguros · outras 10 tabelas<br/>do zip · ingestion_log")]
     end
 
     subgraph TRA["Transformação<br/>(dbt build)"]
-        STG[("staging<br/>stg_ses_seguros")]
-        FCT[("marts<br/>fct_seguros + dims →<br/>fct_indicadores → fct_pulso")]
+        STG[("staging<br/>views tipadas")]
+        FCT[("marts<br/>fct_seguros + dims →<br/>fct_indicadores → fct_pulso<br/>fct_uf · fct_solvencia ·<br/>fct_provisoes · fct_vgbl")]
     end
 
     subgraph SRV["Serving — analytics"]
@@ -83,6 +83,11 @@ Pontos de desenho:
 - **Os marts são o contrato**: cada métrica é definida uma vez, no dbt, e o
   agente, o revisor e o chat a leem pronta em `fct_indicadores`. Por trás está o
   fato curado, `fct_seguros` (dedup embutido, nomes oficiais via dims).
+- **Um zip, onze tabelas**: a `ses_seguros` guarda todas as cargas, e as outras
+  dez têm só o zip mais novo. Cada uma dessas tem uma label com o zip de onde
+  veio, e o run carrega as que estão atrasadas (`src/bronze/unzip_tables.py`).
+  Assim, uma tabela que entra na pipeline recebe os dados no run seguinte, sem
+  esperar a SUSEP publicar, e um arquivo com problema não segura os outros.
 - **O bucket GCS é a fonte de verdade dos reports** — nada de report no git; o
   `manifest.json` (títulos, perguntas em aberto, correções) dá memória barata aos
   runs.
@@ -209,8 +214,18 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
   embutido, particionado por mês), e para staging/bronze.
 - **Nomes determinísticos:** a fct traz `branch_name`, `ramo_group_name`,
   `entity_name` e `economic_group_name` (joins das `dim_*`), pra o agente não
-  inferir rótulos. As dims vêm das tabelas de domínio do SES, carregadas por
-  `uv run python -m src.bronze.unzip_dims <zip>`.
+  inferir rótulos. As dims vêm das tabelas de domínio do SES.
+- **Além de prêmio e sinistro**, quatro marts vindos de outros arquivos do zip:
+  - `fct_uf`: prêmio e sinistro por estado;
+  - `fct_solvencia`: o capital de cada seguradora diante do mínimo regulatório
+    (Resolução CNSP 432/2021);
+  - `fct_provisoes`: provisões técnicas, e quanto delas cabe ao resseguro;
+  - `fct_vgbl`: aportes, resgates, portabilidade e saldo.
+
+  Eles foram conferidos com outra coisa que a SUSEP publica: o prêmio por estado
+  soma o do fato, as provisões somam as dos balanços e o saldo do VGBL fecha com
+  os fluxos. Testes do `dbt` repetem a primeira e a última conferência em todo
+  build.
 - **Taxonomia CNSeg:** além do grupo de ramos SUSEP, a fct traz
   `cnseg_segmento` / `cnseg_grupo_1` / `cnseg_grupo_2` (via `dim_cnseg`), um
   de-para curado mantido no seed `dbt/seeds/cnseg_ramos.csv` — corte de mercado
@@ -278,15 +293,15 @@ O prompt de cada run traz três coisas sobre o passado, todas lidas dos títulos
 
 - as **dez últimas edições**, com os títulos e as perguntas que ficaram em
   aberto;
-- um **mapa do que cada edição já cobriu**, por linha de negócio e por grupo,
-  começando pela linha parada há mais tempo. Ele evita que o agente chame de
-  novo o que saiu meses atrás;
+- um **mapa do que cada edição já cobriu**: linhas de negócio, assuntos como
+  estados ou solvência, e grupos, começando pelo que está parado há mais tempo.
+  Ele evita que o agente chame de novo o que saiu meses atrás;
 - **o que já foi dito sobre cada linha em alerta**, para a história avançar.
 
 Duas tools alcançam o resto: `search_reports` acha todos os títulos sobre uma
 linha, um grupo ou uma palavra, e `read_report` traz uma edição inteira com o
-SQL. `src/agent/topics.py` tem os nomes que ligam um título a uma linha ou a um
-grupo.
+SQL. `src/agent/topics.py` tem os nomes que ligam um título a uma linha, a um
+assunto ou a um grupo.
 
 As edições curtas alternam entre dois **modos**:
 
@@ -470,7 +485,7 @@ susep-ses-pipeline/
 │   ├── deck/                     # motor de slides: spec do deck → .pptx editável → PDF
 │   └── chat/                     # chat analítico multi-turn (CLI + Streamlit)
 ├── dbt/
-│   ├── models/                   # staging (view) + marts (fct_seguros, fct_indicadores, fct_pulso + dims)
+│   ├── models/                   # staging (views tipadas) + marts (fatos, indicadores, pulso + dims)
 │   ├── seeds/                    # de-para de ramos CNSeg, grupos pro forma, eventos de carteira
 │   └── macros/                   # definições das métricas, br_to_numeric, generate_schema_name
 ├── reports/                      # scratch local do run (fonte de verdade = bucket GCS)

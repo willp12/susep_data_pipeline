@@ -11,7 +11,7 @@ from src.agent.history import (
     search_reports,
     titles_about,
 )
-from src.agent.topics import LINES
+from src.agent.topics import LINES, SUBJECTS
 from tests.agent._fakes import FakeStore
 
 
@@ -63,9 +63,10 @@ def test_digest_has_the_latest_editions_and_what_they_left_open() -> None:
 
 
 def test_the_map_starts_with_what_was_left_alone_for_longest() -> None:
-    lines, groups = coverage_map(_MANIFEST).split("\n\n")
-    rows = lines.splitlines()
-    assert len(rows) == len(LINES)
+    topics, groups = coverage_map(_MANIFEST).split("\n\n")
+    rows = topics.splitlines()
+    assert len(rows) == len(LINES) + len(SUBJECTS)
+    assert "- Solvência: nunca" in rows
     assert [row for row in rows if not row.endswith(": nunca")] == rows[-4:]
     assert rows[-4:] == [
         "- Demais linhas: edições 1, a última 2026-05-25, “2. Petróleo cede 90%”",

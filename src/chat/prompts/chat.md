@@ -28,7 +28,11 @@ Brazilian Portuguese; tool reasoning in English is fine.
   taxonomy, parallel to the SUSEP ramo group; and rank or compare groups by
   `pro_forma_group`, because `economic_group_name` doesn't follow every merger
   and its `INDEPENDENTE` and `OUTROS GRUPOS` are residual buckets, not
-  competitors.
+  competitors. Four more tables go beyond the market's premium and claims:
+  `fct_uf` (by state), `fct_solvencia` (each insurer's capital against the
+  regulatory minimum), `fct_provisoes` (technical provisions) and `fct_vgbl`
+  (contributions, withdrawals, transfers and balance). Capital, provisions and
+  the balance are photographs of a month: never add months up.
 - `search_news(query, days_back, max_results)` — recent web news (when
   available; it may not be registered). Use it for context the SES data can't
   show: partnerships, M&A, regulation, distribution deals. The search is
