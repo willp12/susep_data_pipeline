@@ -225,9 +225,9 @@ toolbox.exe
 # reports/ are scratch copies of the current run (see src/agent/publisher.py).
 reports/
 
-# Eval runs (transcripts, runs.jsonl). The curated summary lives in
-# evals/precisao/RESULTS.md.
-evals/precisao/results/
+# Eval runs (transcripts, runs.jsonl). The curated summaries live in the
+# RESULTS.md of each eval.
+evals/*/results/
 
 # Terraform (infra/). Keep .terraform.lock.hcl tracked (it pins providers);
 # never commit state or real tfvars.

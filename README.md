@@ -346,6 +346,12 @@ stays in the prompts of the agent, the reviewer and the chat, from two sources:
   slide says so at the top and quotes the old finding in the footer, and the
   code only accepts words that were really published.
 
+Each corrected subject also becomes a test. A `dbt` test keeps the right figure
+and warns, on every load, if it changes. And [evals/report](evals/report/README.md)
+(in Portuguese) puts the same errors, as slides, in front of the reviewer, and asks
+the author again the questions that old editions answered badly. That part calls the
+models, so it is run by hand, before a change of model or prompt.
+
 A published report is visible to the next run immediately, with no PR merge to
 wait for. Old in-repo reports enter the bucket via a one-off backfill:
 
@@ -526,6 +532,7 @@ susep-ses-pipeline/
 │   ├── seeds/                    # CNSeg lines crosswalk, pro forma groups, portfolio events
 │   └── macros/                   # definitions of the metrics, br_to_numeric, generate_schema_name
 ├── reports/                      # local run scratch (source of truth = GCS bucket)
+├── evals/                        # evaluations of the agents, by hand and outside CI (precisao, report)
 ├── tests/                        # mirrors src/ (pytest + fakes; no network/creds)
 └── pyproject.toml
 ```

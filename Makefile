@@ -1,5 +1,5 @@
 .PHONY: install lint fmt test run chat chat-ui dbt-build dbt-unit bootstrap clean \
-	eval-truth eval-csv eval-dry eval-smoke eval eval-score
+	eval-truth eval-csv eval-dry eval-smoke eval eval-score eval-report-dry eval-report
 
 install:
 	uv sync --all-groups
@@ -56,6 +56,13 @@ eval:
 
 eval-score:
 	uv run python -m evals.precisao.score $(EVAL_RESULTS)/full --truth $(EVAL_TRUTH)
+
+# Os erros que o report já publicou, como teste (evals/report/README.md).
+eval-report-dry:
+	uv run python -m evals.report.run --dry-run
+
+eval-report:
+	uv run python -m evals.report.run
 
 # Residual bootstrap (APIs + ingestion_log table). The infra proper is
 # Terraform: cd infra && terraform apply.

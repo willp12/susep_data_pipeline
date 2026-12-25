@@ -25,9 +25,12 @@ _HEDGE = r"(?:(?:só|apenas|quase|cerca de|mais de|menos de|outr[oa]s|bem|até|j
 _CELL = r"\{([^{}=][^{}]*)\}"
 
 
+def _lead(verbs: str, nouns: str) -> str:
+    return rf"\b(?P<word>(?:{verbs})\s+|(?:{nouns})\s+de\s+){_HEDGE}"
+
+
 def _change(verbs: str, nouns: str) -> re.Pattern[str]:
-    lead = rf"\b(?P<word>(?:{verbs})\s+|(?:{nouns})\s+de\s+)"
-    return re.compile(rf"{lead}{_HEDGE}{_CELL}(?!\s+(?:para|a)\b)", re.IGNORECASE)
+    return re.compile(rf"{_lead(verbs, nouns)}{_CELL}(?!\s+(?:para|a)\b)", re.IGNORECASE)
 
 
 def _levels(verbs: str) -> re.Pattern[str]:
@@ -38,6 +41,15 @@ def _levels(verbs: str) -> re.Pattern[str]:
 
 _CHANGES = ((_change(_UP_VERBS, _UP_NOUNS), 1), (_change(_DOWN_VERBS, _DOWN_NOUNS), -1))
 _LEVELS = ((_levels(_UP_VERBS), 1), (_levels(_DOWN_VERBS), -1))
+_ENDINGS = (
+    (re.compile(rf"{_lead(_UP_VERBS, _UP_NOUNS)}$", re.IGNORECASE), 1),
+    (re.compile(rf"{_lead(_DOWN_VERBS, _DOWN_NOUNS)}$", re.IGNORECASE), -1),
+)
+
+
+def said_direction(before: str) -> int:
+    """What the words right before a number say of it: 1 for a rise, -1 for a fall, else 0."""
+    return next((sign for pattern, sign in _ENDINGS if pattern.search(before)), 0)
 
 
 def check_verbs(text: str, reader: Reader, where: str) -> None:

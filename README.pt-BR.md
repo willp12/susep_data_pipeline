@@ -340,6 +340,12 @@ prompts do agente, do revisor e do chat, vindo de duas fontes:
   avisa no topo e cita o achado antigo no rodapé, e o código só aceita palavras
   que foram mesmo publicadas.
 
+Cada tema corrigido vira também um teste. Um teste do `dbt` guarda o número certo e
+avisa, em toda carga, se ele mudar. E [evals/report](evals/report/README.md) põe os
+mesmos erros, já em slides, na frente do revisor, e refaz ao autor as perguntas que
+as edições antigas responderam mal. Essa parte chama os modelos, então roda à mão,
+antes de trocar de modelo ou de prompt.
+
 Um report publicado fica visível pro run seguinte imediatamente, sem esperar
 merge de PR. Reports antigos do repo entram no bucket via backfill one-off:
 
@@ -513,6 +519,7 @@ susep-ses-pipeline/
 │   ├── seeds/                    # de-para de ramos CNSeg, grupos pro forma, eventos de carteira
 │   └── macros/                   # definições das métricas, br_to_numeric, generate_schema_name
 ├── reports/                      # scratch local do run (fonte de verdade = bucket GCS)
+├── evals/                        # avaliações dos agentes, à mão e fora do CI (precisao, report)
 ├── tests/                        # espelha src/ (pytest + fakes; sem rede/creds)
 └── pyproject.toml
 ```
