@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from src.story.direction import check_verbs
 from src.story.formats import write_value
@@ -26,6 +27,8 @@ _NOT_DATA = re.compile(
     r"|\b[^\W\d]+\d+\b",  # XS2, G4S
     re.IGNORECASE,
 )
+# Quotes and dashes to a single kind, and no markdown marks.
+_SIGNS = str.maketrans("\u201c\u201d\u2018\u2019–—−", "\"\"''---", "*_`#")
 _TYPED = re.compile(r"(?:R\$ ?)?[+\-−]?\d[\d.,]*(?:\s?(?:%|x\b|mi\b|bi\b|mil\b|pontos?\b|p\.p\.))?")
 
 
@@ -47,6 +50,13 @@ def fill(text: str, reader: Reader, where: str) -> str:
             return "?"
 
     return _PLACEHOLDER.sub(replace, text)
+
+
+def plain(text: str) -> str:
+    """The words alone, to compare texts: no accents, capitals, markdown or line breaks."""
+    letters = unicodedata.normalize("NFKD", text.translate(_SIGNS))
+    bare = "".join(char for char in letters if not unicodedata.combining(char))
+    return " ".join(bare.casefold().split())
 
 
 def _typed_numbers(text: str) -> list[str]:
