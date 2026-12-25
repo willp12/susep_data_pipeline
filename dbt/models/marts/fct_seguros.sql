@@ -90,6 +90,7 @@ select
     c.cnseg_segmento,
     c.cnseg_grupo_1,
     c.cnseg_grupo_2,
+    coalesce(c.linha, 'Demais linhas') as linha,
     e.entity_name,
     ge.economic_group_name,
     coalesce(e.pro_forma_group, a.entity_code) as pro_forma_group

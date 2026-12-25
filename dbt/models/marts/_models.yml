@@ -82,6 +82,12 @@ models:
         description: "CNSeg level-1 group (e.g. Automóvel, Patrimonial, Transportes), from dim_cnseg."
       - name: cnseg_grupo_2
         description: "CNSeg level-2 group (finer than grupo_1), from dim_cnseg."
+      - name: linha
+        description: >
+          Line of business by the name people use: 15 lines (Automóvel, VGBL,
+          Grandes riscos, Crédito...) and 'Demais linhas' for the rest, from
+          dim_cnseg. Never NULL. Prefer it to the other taxonomies unless you
+          need a finer cut.
       - name: entity_name
         description: "Insurer name, from dim_entidade."
       - name: economic_group_name
@@ -98,6 +104,46 @@ models:
           Seguradora). USE THIS to rank groups and to compare them over time, so
           a merger is not read as growth. Never NULL. What it does not cover is
           in dim_evento_carteira with in_pro_forma = false.
+
+  - name: fct_pulso
+    description: >
+      The market's vital signs: loss ratio, commission and growth of each line of
+      business, month by month, against what is normal for that line. Grain: one
+      row per (linha, indicador, periodo_ref). Every rate covers the 3 months up
+      to periodo_ref. A line has rows once it has 24 earlier windows to compare
+      with, and VGBL only has crescimento, because it has no earned premium.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "concat(linha, indicador, cast(periodo_ref as string))"
+    columns:
+      - name: linha
+        description: "Line of business, as in fct_seguros."
+      - name: indicador
+        description: >
+          sinistralidade (incurred claims / earned premium) | comissao
+          (commission / earned premium) | crescimento (written premium against
+          the same 3 months of the year before).
+      - name: periodo_ref
+        description: "Last of the 3 months (DATE, first day)."
+      - name: valor
+        description: "The rate as a fraction: 0.515 is 51.5%, and a growth of 0.05 is +5%."
+      - name: normal
+        description: "Median of the 36 windows of 3 months that end 3 to 38 months earlier."
+      - name: desvios
+        description: "Distance from normal, in robust standard deviations (1.4826 x the MAD)."
+      - name: impacto
+        description: >
+          Distance from normal in BRL over the 3 months: claims, commission or
+          premium above what normal would give, or below it when negative.
+      - name: alerta
+        description: "true when it is 3 deviations or more, and R$ 200 million or more, from normal."
+      - name: meses_em_alerta
+        description: "Months in a row in alert, up to this one. 0 = not in alert."
+      - name: principal_grupo
+        description: "Pro forma group with the largest share of impacto."
+      - name: parte_do_grupo
+        description: "That share. Above 1 when other groups pull the other way."
 
   - name: dim_ramo
     description: "Ramo (line of business) code → name. Static lookup."
@@ -195,3 +241,5 @@ models:
         description: "CNSeg level-1 group."
       - name: cnseg_grupo_2
         description: "CNSeg level-2 group."
+      - name: linha
+        description: "Line of business as the reports name it: 15 lines and 'Demais linhas'."
