@@ -38,6 +38,8 @@ def test_a_value_is_printed_in_its_unit(value: object, code: str | None, text: s
 @pytest.mark.parametrize(
     ("value", "code", "complaint"),
     [
+        ([{"mes": "2026-07-01"}], None, "array or a struct"),
+        ({"mes": "2026-07-01"}, "txt", "array or a struct"),
         (51.5, "pct1", "pct and pp take fractions"),  # already a percentage
         (0.515, None, "say how to print"),
         (4_000_000, "bi1", "use mi or rs"),  # would print as R$ 0,0 bi
