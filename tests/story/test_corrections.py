@@ -11,6 +11,8 @@ from src.story.corrections import (
 )
 from tests.story._data import COVERAGE
 
+_DBT_TESTS = Path(__file__).resolve().parents[2] / "dbt" / "tests"
+
 
 def test_every_batch_fits_on_its_page(tmp_path: Path) -> None:
     pages = tuple(corrections_page(batch, COVERAGE).slide for batch in load_batches())
@@ -36,6 +38,13 @@ def test_same_day_editions_are_listed_once() -> None:
     table = slide.exhibits[0].visual
     assert isinstance(table, Table)
     assert table.rows[0][-1] == "31/08, 26/10, 02/11, 09/11, 15/12"  # 26/10 had two
+
+
+def test_every_correction_is_watched_in_the_marts() -> None:
+    """A dbt test holds the right figure of each theme, so that the error can't come back unseen."""
+    watched = (_DBT_TESTS / "assert_published_errors_stay_fixed.sql").read_text(encoding="utf-8")
+    topics = [item.topic for batch in load_batches() for item in batch.items]
+    assert [topic for topic in topics if f"'{topic}'" not in watched] == []
 
 
 def test_a_batch_goes_out_once() -> None:
