@@ -144,16 +144,17 @@ class _Desk:
 
 async def review_deck(
     story: Storyline,
-    author: AgentSession,
+    author: AgentSession | None,
     settings: Settings,
     max_budget_usd: float,
     corrections: str,
 ) -> Outcome:
     """Have the deck reviewed and fixed, for up to ``_ROUNDS`` rounds.
 
-    ``corrections`` are the errors of earlier editions, as examples. What the
-    reviewer still refuses at the end is dropped. A review that breaks down
-    doesn't stop the edition, but the deck says it had none.
+    Without an ``author`` to fix it, the deck is read once. ``corrections`` are
+    the errors of earlier editions, as examples. What the reviewer still refuses
+    at the end is dropped. A review that breaks down doesn't stop the edition,
+    but the deck says it had none.
     """
     desk, outcome = _Desk(), Outcome()
     seen: dict[int, Page] = {}
@@ -167,7 +168,7 @@ async def review_deck(
                 if not asked:
                     break
                 desk.ask(asked)
-                answer = author.answer if seen else None
+                answer = author.answer if author and seen else None
                 await reviewer.tell(_request(story, asked, answer, desk.read))
                 outcome.cost_usd = reviewer.cost_usd
                 if not desk.review:
@@ -177,7 +178,7 @@ async def review_deck(
                 refused = desk.review.findings("grave").keys()
                 findings = desk.review.findings(None if attempt == 1 else "grave")
                 _log_round(attempt, asked, findings)
-                if not findings or attempt == _ROUNDS or author.over:
+                if not findings or attempt == _ROUNDS or author is None or author.over:
                     break
                 await author.tell(_ANSWER.format(findings=write_findings(findings)))
                 outcome.answered = outcome.answered or not author.over

@@ -11,7 +11,7 @@ from src.agent.glossary import build_glossary
 from src.agent.history import build_history_digest, coverage_map, earlier_on
 from src.agent.proforma import render_portfolio_notes
 from src.agent.story_tools import preview
-from src.story.corrections import Batch, render_corrections
+from src.story.corrections import Batch
 from src.story.edition import Edition
 from src.story.guide import GUIDE
 from src.story.pulse import Pulse
@@ -43,9 +43,11 @@ def build_system_prompt(
     today: date,
     manifest: Mapping[str, Any],
     pulse: Pulse,
+    corrections: str,
     pending: Collection[Batch] = (),
 ) -> str:
-    """``pending`` are the corrections that go out on a page of this edition."""
+    """``corrections`` are the errors of earlier editions; the ``pending`` ones go out on a page
+    of this edition."""
     least, most = edition.slides
     facts = (
         f"Today is {today:%d/%m/%Y}. The data goes up to {month_name(coverage.latest_month)}, "
@@ -83,7 +85,7 @@ def build_system_prompt(
         ),
         "Correções de edições anteriores": (
             "These findings were published and are WRONG, even if a title above still shows them. "
-            f"Never build on them.{page}\n\n{render_corrections(manifest)}"
+            f"Never build on them.{page}\n\n{corrections}"
         ),
         "Fusões e migrações de carteira": render_portfolio_notes(),
         "Glossário (dbt docs)": build_glossary(),

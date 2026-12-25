@@ -105,6 +105,15 @@ def test_pending_corrections_go_out_once(harness: Harness) -> None:
     assert "Caixa, VGBL" not in harness.text
 
 
+def test_both_agents_are_told_what_was_wrong(harness: Harness) -> None:
+    found = {"edition": "2026-05-25", "said": "segundo ciclo", "shown": "O Crédito voltou"}
+    harness.store.save_manifest({"reports": [{"stem": "2026-06-20", "retractions": [found]}]})
+    harness.run()
+    for script in (harness.author, harness.reviewer):
+        assert "- Prudential: foi publicado" in _prompt(script)
+        assert "- A edição 2026-05-25 publicou “segundo ciclo”" in _prompt(script)
+
+
 def test_what_an_edition_corrects_is_remembered(harness: Harness) -> None:
     harness.store.save_manifest(
         {"reports": [{"stem": "2026-06-20", "report_path": "old.md", "titles": ["Danos parou"]}]}

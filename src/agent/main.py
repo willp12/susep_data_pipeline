@@ -106,7 +106,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
         log.info("agent.run.skipped", reason="this week's edition already went out")
         return {"skipped": "a edição desta semana já saiu; use --edition para fazer outra"}
     mode = "panorama" if due is FULL else next_mode(manifest)
-    pending = pending_batches(manifest)
+    corrections, pending = render_corrections(manifest), pending_batches(manifest)
 
     story = Storyline(due, coverage, query_results, lambda stem: read_report(stem, store=store))
     server = build_story_server(story)  # starts the query log, where the pulse comes first
@@ -125,6 +125,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
             today=today,
             manifest=manifest,
             pulse=pulse,
+            corrections=corrections,
             pending=pending,
         ),
         server=server,
@@ -144,7 +145,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
         dry_run=dry_run,
     )
     author, review = await _write_and_review(
-        story, options, settings, budget_usd * BUDGET_SHARE, render_corrections(manifest)
+        story, options, settings, budget_usd * BUDGET_SHARE, corrections
     )
 
     deck = story.deck(review.in_words())

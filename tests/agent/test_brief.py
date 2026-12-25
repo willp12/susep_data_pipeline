@@ -19,11 +19,7 @@ from tests.story._data import COVERAGE, PULSE, line, pulse
 _MANIFEST = {
     "reports": [
         {"stem": "2026-05-25", "titles": ["4. Crédito Interno: segundo ciclo de deterioração"]},
-        {
-            "stem": "2026-12-21",
-            "titles": ["Pessoas Coletivo encolheu"],
-            "retractions": [{"edition": "2026-05-25", "said": "segundo ciclo", "shown": "Subiu"}],
-        },
+        {"stem": "2026-12-21", "titles": ["Pessoas Coletivo encolheu"]},
     ]
 }
 
@@ -39,6 +35,7 @@ def _prompt(edition: str, mode: str, *, pending: bool = False, now: Pulse = PULS
         today=date(2026, 12, 28),
         manifest=_MANIFEST,
         pulse=now,
+        corrections="- Prudential: foi publicado “+519%”; o correto é +19%.",
         pending=load_batches() if pending else (),
     )
 
@@ -89,12 +86,10 @@ def test_the_prompt_has_the_latest_editions_and_the_map_of_all() -> None:
 
 def test_what_was_wrong_and_what_merged_is_always_there() -> None:
     prompt = _prompt("curta", "deep-dive")
-    assert "## Correções de edições anteriores" in prompt
-    assert "Prudential: foi publicado" in prompt
-    assert "A edição 2026-05-25 publicou “segundo ciclo”" in prompt
-    assert "## Fusões e migrações de carteira" in prompt
-    assert "incorpora a XS2" in prompt
-    assert "A page with them goes out" not in prompt
+    wrong = _section(prompt, "Correções de edições anteriores")
+    assert "Prudential: foi publicado" in wrong
+    assert "A page with them goes out" not in wrong
+    assert "incorpora a XS2" in _section(prompt, "Fusões e migrações de carteira")
 
 
 def test_the_agent_is_told_when_the_corrections_page_goes_out() -> None:
