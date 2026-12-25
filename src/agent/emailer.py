@@ -110,27 +110,20 @@ def _deliver(payload: dict[str, Any], settings: Settings) -> str:
     return "sent"
 
 
-def send_ingest_notification(*, period: str) -> str:
-    """E-mail a short 'new period ingested' notice. Returns sent/skipped/failed.
+def send_notice(subject: str, text: str) -> str:
+    """Send a plain e-mail about the ingestion. Returns sent/skipped/failed.
 
-    Sent by the ingestion pipeline when a new SUSEP dump goes through; skipped
-    when e-mail isn't configured (e.g. local runs), so it's safe to call always.
+    Skipped when e-mail isn't configured (e.g. local runs), so it's safe to call always.
     """
     settings = get_settings()
     if not is_configured(settings):
-        log.warning("agent.email.skipped", reason="e-mail not configured")
+        log.warning("agent.email.skipped", reason="e-mail not configured", subject=subject)
         return "skipped"
-
-    label = period or "novo período"
     # No "attachment" key on purpose: Brevo rejects an empty array.
     payload: dict[str, Any] = {
         "sender": {"email": settings.report_email_from, "name": "SUSEP Insights"},
         "to": _recipients(settings.report_email_to),
-        "subject": f"SUSEP SES — novo período ingerido ({label})",
-        "textContent": (
-            f"A ingestão detectou e carregou um novo período da base SUSEP SES: {label}.\n\n"
-            "Os marts foram reconstruídos (dbt build) e o relatório de insights será "
-            "gerado em seguida."
-        ),
+        "subject": subject,
+        "textContent": text,
     }
     return _deliver(payload, settings)

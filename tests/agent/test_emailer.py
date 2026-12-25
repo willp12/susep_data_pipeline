@@ -109,25 +109,23 @@ def test_send_report_posts_to_brevo(monkeypatch: pytest.MonkeyPatch) -> None:
     assert fake.json["subject"] == _MAIL.subject
 
 
-def test_send_ingest_notification_builds_and_sends(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_notice_is_a_plain_email(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _FakePost()
     monkeypatch.setattr(emailer, "get_settings", lambda: _settings())
     monkeypatch.setattr(emailer.httpx, "post", fake)
 
-    status = emailer.send_ingest_notification(period="202603")
-    assert status == "sent"
-    assert fake.json is not None
-    assert "202603" in fake.json["subject"]
-    assert fake.json["to"] == [{"email": "will@example.com"}]
-    assert "202603" in fake.json["textContent"]
-    assert "attachment" not in fake.json
+    assert emailer.send_notice("A carga falhou", "SUSEP fora do ar") == "sent"
+    assert fake.json == {
+        "sender": {"email": "bot@example.com", "name": "SUSEP Insights"},
+        "to": [{"email": "will@example.com"}],
+        "subject": "A carga falhou",
+        "textContent": "SUSEP fora do ar",
+    }
 
 
-def test_send_ingest_notification_skips_when_unconfigured(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_notice_is_skipped_when_email_is_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(emailer, "get_settings", lambda: _settings(report_email_to=""))
-    assert emailer.send_ingest_notification(period="202603") == "skipped"
+    assert emailer.send_notice("A carga falhou", "SUSEP fora do ar") == "skipped"
 
 
 def test_send_report_failure_is_contained(monkeypatch: pytest.MonkeyPatch) -> None:
