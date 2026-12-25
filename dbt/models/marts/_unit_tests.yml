@@ -266,6 +266,7 @@ unit_tests:
           select
               linha, pro_forma_group, periodo_ref,
               cast(null as numeric) as premio_emitido,
+              cast(null as numeric) as premio_emitido_cap,
               cast(null as numeric) as desp_com,
               cast(premio * 1000000 as numeric) as premio_ganho,
               cast(premio * 1000000 * if(n > 25, no_fim, 0.44 + 0.03 * mod(n, 5)) as numeric) as sinistro_ocorrido
@@ -281,7 +282,9 @@ unit_tests:
     description: >
       Same history, with the commission this time, and four months to judge. The
       windows end at 65, 65, 50 and 60%: two months in alert, one without, and
-      the count starts again. The median stays at 50% throughout.
+      the count starts again. The median stays at 50% throughout. A third of the
+      premium is of the capitalisation regime, which has no earned premium: the
+      rate counts both.
     model: fct_pulso
     given:
       - input: ref('fct_seguros')
@@ -291,7 +294,8 @@ unit_tests:
               'Linha' as linha, 'A' as pro_forma_group, periodo_ref,
               cast(null as numeric) as premio_emitido,
               cast(null as numeric) as sinistro_ocorrido,
-              cast(3000000000 as numeric) as premio_ganho,
+              cast(2000000000 as numeric) as premio_ganho,
+              cast(1000000000 as numeric) as premio_emitido_cap,
               cast(3000000000 * case n
                   when 28 then 0.98 when 29 then 0.47 when 30 then 0.05 when 31 then 1.28
                   else 0.44 + 0.03 * mod(n, 5)
@@ -318,6 +322,7 @@ unit_tests:
           select
               'Linha' as linha, pro_forma_group, periodo_ref,
               cast(1000000000 + 30000000 * (mod(n, 5) - 2) as numeric) as premio_emitido,
+              cast(null as numeric) as premio_emitido_cap,
               cast(null as numeric) as premio_ganho,
               cast(null as numeric) as sinistro_ocorrido,
               cast(null as numeric) as desp_com
