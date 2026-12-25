@@ -6,9 +6,10 @@ susep_data_pipeline/) and the task image is built from this repo's Dockerfile
 by .github/workflows/deploy.yml.
 
 PARALLEL-RUN STATUS: the original GitHub Actions crons stay active (ingest.yml
-Mon 12:00 UTC, insights.yml Mon 14:00 UTC). Both schedulers run side by side
-until cutover, which is why this DAG runs at 15:00 UTC — 3 h after the GH
-ingest, so the two never overlap. At 15:00 run_pipeline short-circuits on the
+Mon, Tue and Thu 12:17 UTC, insights.yml Mon 14:47 UTC). Both schedulers run
+side by side until cutover, which is why this DAG runs at 15:00 UTC — after the
+time of the GH ingest, which may take up to 90 min. GitHub often starts its crons
+hours late, so either may come first: the second one short-circuits on the
 unchanged SUSEP generation hash (a cheap ~1 min no-op), which is exactly the
 desired behaviour while both schedulers coexist.
 
@@ -17,13 +18,14 @@ produces the weekly report — running both would duplicate the report AND the
 e-mail. Manual validation runs pass {"insights": true} at trigger time.
 
 CUTOVER: remove `schedule:` from ingest.yml and insights.yml in this repo
-(keep workflow_dispatch as a manual fallback), then here: revert the cron to
-"0 12 * * 1" and flip the insights Param default to True.
+(keep workflow_dispatch as a manual fallback), then here: take the cron of
+ingest.yml and flip the insights Param default to True.
 
 Parity with the workflows, step by step, on the same image:
   run_pipeline  = `uv run python -m src.main` (ingest.yml: scrape -> Tier-1
                   hash pre-check -> download/bronze/load of what is behind ->
-                  dbt build; e-mails the "new period ingested" notice itself)
+                  dbt build; e-mails its notices itself: a failure, a dbt
+                  warning, a new month. Each failed try sends one)
   insights_gate = ShortCircuitOperator on params.insights (see above); a
                   skipped gate is the expected weekly outcome during the
                   parallel-run, and the run stays green
@@ -128,9 +130,8 @@ def _insights_enabled(params: dict) -> bool:
 with DAG(
     dag_id="susep_weekly",
     description="SUSEP SES: scrape -> GCS -> BigQuery -> dbt, then the insights agent.",
-    # Parallel-run: 3 h after the GH Actions ingest cron (Mon 12:00 UTC) so
-    # the two schedulers never overlap; revert to "0 12 * * 1" at cutover
-    # (see docstring).
+    # Parallel-run: well after the time of the GH Actions ingest (Mon 12:17 UTC);
+    # take that cron at cutover (see docstring).
     schedule="0 15 * * 1",  # Mondays 15:00 UTC (~12:00 BRT)
     start_date=pendulum.datetime(2026, 7, 1, tz="UTC"),
     catchup=False,
@@ -157,14 +158,14 @@ with DAG(
 ) as dag:
     # Single task for the whole ingest — download -> GCS -> BQ -> dbt build all
     # happen inside src.main, so no shared volume between containers is needed.
-    # 45 min covers the ~500 MB download + full rebuild on a new period; the
+    # 90 min covers its tries when SUSEP is down or slow (see ingest.yml); the
     # weekly unchanged-hash no-op finishes in ~1 min.
     run_pipeline = DockerOperator(
         task_id="run_pipeline",
         command="uv run python -m src.main",
         environment=PIPELINE_ENV,
         mem_limit="1g",
-        execution_timeout=timedelta(minutes=45),
+        execution_timeout=timedelta(minutes=90),
         **COMMON,
     )
 

@@ -74,7 +74,8 @@ flowchart LR
     GCS -.->|"manifest<br/>(memory)"| RUN
     GCS -.->|"memory + read_report"| CHAT
 
-    PIPE -.->|"new period<br/>triggers report"| RUN
+    PIPE -.->|"new marts<br/>ask for the report"| RUN
+    PIPE -.->|"failure, warning<br/>or new month"| MAIL
 
     LLM -.- RUN
     LLM -.- CHAT
@@ -102,6 +103,14 @@ Design points:
   ingestion with `--accept-changes`. After the load, `dbt` checks that no key
   repeats, and warns of recent codes without a name and of large insurers
   missing from the newest month.
+- **A failure repairs itself, or tells you**: SUSEP's site goes down for hours or
+  days, so the page and the download are tried again for a while, and the whole
+  run three times a week. Each run looks at what is missing in the bucket, the
+  tables and the marts, not at what the last one did, so it finishes whatever a
+  failed one left (`src/main.py`). A failure, a `dbt` warning and a new month are
+  e-mailed. The report doesn't hide it either: its cover and e-mail say so when
+  SUSEP may have newer data, and it stops if a failed build left the marts with
+  parts of two loads.
 - **The GCS bucket is the source of truth for reports** — no reports in git;
   `manifest.json` (titles, open questions, corrections) gives runs cheap memory.
 - **Same core, two modes**: the weekly agent (one-shot) and the chat
@@ -214,8 +223,8 @@ SUSEP publishes about once a month, so there are two editions:
 
 | Edition | When | Content |
 | --- | --- | --- |
-| **completa** (full) | the Monday that brings a new month | 5 to 9 slides: the market, the story of the period, the groups, what to watch |
-| **curta** (short) | the other Mondays | 2 or 3 slides that answer one question the last deck left open |
+| **completa** (full) | as soon as a new month is loaded | 5 to 9 slides: the market, the story of the period, the groups, what to watch |
+| **curta** (short) | on Mondays, if the week has no other edition | 2 or 3 slides that answer one question the last deck left open |
 
 ### How it works
 
@@ -445,7 +454,7 @@ key required:
 
 ### In production (GitHub Actions)
 
-- **`insights.yml`** — **weekly** `schedule` (Mondays 14:00 UTC, ~2 h after
+- **`insights.yml`** — **weekly** `schedule` (Mondays 14:47 UTC, ~2 h after
   the ingest) + `workflow_dispatch`, where you can ask for a given edition. Runs
   with `AGENT_MODEL=claude-opus-5-6`, `AGENT_EFFORT=high` and a budget of up to
   US$ 3.00 per full deck, plus US$ 1.50 for its review, and half of both for a
@@ -456,17 +465,20 @@ key required:
   and sends the e-mail. Nothing is committed to the repo; the scratch copies
   become a workflow artifact (7 days) as a safety net. One run at a time
   (`concurrency`): the bucket manifest says which edition is due, and a run that
-  finds that day's edition already out stops there.
-- **`ingest.yml`** — **weekly** `schedule` (Mondays) + `workflow_dispatch`.
-  Authenticates to GCP with a **JSON key** (`GCP_SA_KEY`, the write SA
-  `susep-ingest`), runs `python -m src.main`
+  finds that week's edition already out stops there.
+- **`ingest.yml`** — `schedule` on **Mondays, Tuesdays and Thursdays** (12:17
+  UTC; GitHub often starts it hours later) + `workflow_dispatch`. SUSEP
+  regenerates its file on Mondays, and the other two days are there for when its
+  site is down. Authenticates to GCP with a **JSON key** (`GCP_SA_KEY`, the write
+  SA `susep-ingest`), runs `python -m src.main`
   (scrape → cheap pre-check → ingest only on change → `dbt build`). With no new
-  period, `dbt build` still runs if the dbt project changed since the last one,
-  so a merged model or seed reaches the marts within a week. On a new
-  period: a notice e-mail (sent by the pipeline itself) + triggers
-  `insights.yml`. One ingest at a time (`concurrency`), since it writes to
-  GCS/BQ and rebuilds the marts. The manual run has an `accept_changes` box, for
-  a file that was refused and is right.
+  dump, `dbt build` still runs if the dbt project changed since the last one, so
+  a merged model or seed reaches the marts within days. It e-mails what needs a
+  person (see *A failure repairs itself* above), and nothing in an ordinary run.
+  Whenever the marts are rebuilt it triggers `insights.yml`, which decides if an
+  edition is due. One ingest at a time (`concurrency`), since it writes to GCS/BQ
+  and rebuilds the marts. The manual run has an `accept_changes` box, for a file
+  that was refused and is right.
 - **`ci.yml`** — on push/PR: ruff + mypy + pytest + secret scan (gitleaks).
 - **Required secrets/vars:** secrets `ANTHROPIC_API_KEY` (or
   `CLAUDE_CODE_OAUTH_TOKEN` — bills the subscription, see below),
@@ -534,17 +546,16 @@ integration contract.
   `GCP_WIF_PROVIDER`/`GCP_AGENT_SA` *secrets* that belong to `insights.yml`.
 - **DAG** — `dags/susep.py`: `run_pipeline >> insights_gate >> run_insights`,
   both tasks on the same image (`uv run python -m src.main`; then `dbt parse`
-  + `python -m src.agent.main`). The explicit dependency replaces the fragile
-  2-hour gap between the two GitHub Actions crons: the agent runs iff the
-  ingest succeeded.
+  + `python -m src.agent.main`). The explicit dependency replaces the 2-hour gap
+  between the two GitHub Actions crons: the agent runs iff the ingest succeeded.
 - **Parallel-run status** — the GitHub Actions crons (`ingest.yml`,
   `insights.yml`) remain the production schedulers for now. The DAG runs
-  Mondays **15:00 UTC** (3 h after the GH ingest, so the two never overlap);
-  its ingest no-ops cheaply on the unchanged SUSEP hash, and the insights task
+  Mondays **15:00 UTC**, ~3 h after the time of the GH ingest; whichever comes
+  second no-ops cheaply on the unchanged SUSEP hash. The insights task
   defaults **off** (`params.insights=false`) so the weekly report and e-mail
   aren't duplicated — manual validation runs pass `{"insights": true}`. At
   cutover: remove `schedule:` from both workflows (keep `workflow_dispatch`
-  as a fallback), revert the DAG cron to `0 12 * * 1` and flip the insights
+  as a fallback), give the DAG the cron of `ingest.yml` and flip the insights
   default to `true`.
 - **Secrets** — resolved at runtime from GCP Secret Manager through the
   Airflow secrets backend (`{{ var.value.anthropic_api_key }}`,

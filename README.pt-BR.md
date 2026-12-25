@@ -72,7 +72,8 @@ flowchart LR
     GCS -.->|"manifest<br/>(memória)"| RUN
     GCS -.->|"memória + read_report"| CHAT
 
-    PIPE -.->|"período novo<br/>dispara report"| RUN
+    PIPE -.->|"marts novos<br/>pedem o report"| RUN
+    PIPE -.->|"falha, aviso<br/>ou mês novo"| MAIL
 
     LLM -.- RUN
     LLM -.- CHAT
@@ -99,6 +100,14 @@ Pontos de desenho:
   com `--accept-changes`. Depois da carga, o `dbt` confere se nenhuma chave se
   repete, e avisa de código recente sem nome e de seguradora grande que falta no
   mês mais novo.
+- **Uma falha se conserta, ou avisa**: o site da SUSEP fica fora do ar por horas
+  ou dias, então a página e o download são tentados de novo por um tempo, e o run
+  inteiro, três vezes por semana. Cada run olha o que falta no bucket, nas tabelas
+  e nos marts, e não o que o anterior fez; assim, termina o que um que falhou
+  deixou pela metade (`src/main.py`). Falha, aviso do `dbt` e mês novo chegam por
+  e-mail. O report também não esconde: a capa e o e-mail dizem quando a SUSEP pode
+  ter dados mais novos, e ele não sai se um build que falhou deixou os marts com
+  partes de duas cargas.
 - **O bucket GCS é a fonte de verdade dos reports** — nada de report no git; o
   `manifest.json` (títulos, perguntas em aberto, correções) dá memória barata aos
   runs.
@@ -209,8 +218,8 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
 
 | Edição | Quando | Conteúdo |
 | --- | --- | --- |
-| **completa** | na segunda em que entra mês novo | 5 a 9 slides: o mercado, a história do período, os grupos, o que observar |
-| **curta** | nas outras segundas | 2 ou 3 slides que respondem a uma pergunta que o último deck deixou em aberto |
+| **completa** | assim que um mês novo é carregado | 5 a 9 slides: o mercado, a história do período, os grupos, o que observar |
+| **curta** | às segundas, se a semana não tem outra edição | 2 ou 3 slides que respondem a uma pergunta que o último deck deixou em aberto |
 
 ### Como funciona
 
@@ -433,7 +442,7 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
 
 ### Em produção (GitHub Actions)
 
-- **`insights.yml`** — `schedule` **semanal** (segundas 14:00 UTC, ~2h depois
+- **`insights.yml`** — `schedule` **semanal** (segundas 14:47 UTC, ~2h depois
   do ingest) + `workflow_dispatch`, onde dá para pedir uma edição. Roda com
   `AGENT_MODEL=claude-opus-5-6`, `AGENT_EFFORT=high` e budget de até US$ 3,00
   por deck completo, mais US$ 1,50 para a revisão, e metade disso na edição curta
@@ -443,18 +452,21 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
   `objectAdmin` no bucket de reports), roda o agente, **publica no GCS** e envia
   o e-mail. Nada é commitado no repo; as cópias scratch viram artifact do
   workflow (7 dias) como rede de segurança. Um run por vez (`concurrency`): o
-  manifest do bucket diz qual edição cabe, e o run que encontra a edição do dia
+  manifest do bucket diz qual edição cabe, e o run que encontra a edição da semana
   já publicada para ali.
-- **`ingest.yml`** — `schedule` **semanal** (segundas) + `workflow_dispatch`.
-  Autentica no GCP por **chave JSON** (`GCP_SA_KEY`, a SA de escrita
+- **`ingest.yml`** — `schedule` às **segundas, terças e quintas** (12:17 UTC; o
+  GitHub costuma começar horas depois) + `workflow_dispatch`. A SUSEP refaz o
+  arquivo às segundas, e os outros dois dias existem para quando o site dela está
+  fora do ar. Autentica no GCP por **chave JSON** (`GCP_SA_KEY`, a SA de escrita
   `susep-ingest`), roda `python -m src.main`
-  (scrape → pré-check barato → ingere só se mudou → `dbt build`). Sem período
+  (scrape → pré-check barato → ingere só se mudou → `dbt build`). Sem arquivo
   novo, o `dbt build` ainda roda se o projeto dbt mudou desde o último, então um
-  modelo ou seed mergeado chega aos marts em até uma semana. Em período
-  novo: e-mail de aviso (pelo próprio pipeline) + dispara o `insights.yml`.
-  Um ingest por vez (`concurrency`), pois escreve no GCS/BQ e reconstrói os
-  marts. O disparo manual tem a opção `accept_changes`, para um arquivo que foi
-  recusado e está certo.
+  modelo ou seed mergeado chega aos marts em poucos dias. Manda por e-mail o que
+  precisa de uma pessoa (veja *Uma falha se conserta*, acima), e nada num run
+  comum. Sempre que os marts são refeitos, dispara o `insights.yml`, que decide se
+  cabe uma edição. Um ingest por vez (`concurrency`), pois escreve no GCS/BQ e
+  reconstrói os marts. O disparo manual tem a opção `accept_changes`, para um
+  arquivo que foi recusado e está certo.
 - **`ci.yml`** — em push/PR: ruff + mypy + pytest + scan de segredos (gitleaks).
 - **Secrets/vars necessários:** secrets `ANTHROPIC_API_KEY` (ou
   `CLAUDE_CODE_OAUTH_TOKEN` — cobra na assinatura, ver abaixo),
@@ -521,17 +533,16 @@ integration contract.
   `GCP_WIF_PROVIDER`/`GCP_AGENT_SA` *secrets* that belong to `insights.yml`.
 - **DAG** — `dags/susep.py`: `run_pipeline >> insights_gate >> run_insights`,
   both tasks on the same image (`uv run python -m src.main`; then `dbt parse`
-  + `python -m src.agent.main`). The explicit dependency replaces the fragile
-  2-hour gap between the two GitHub Actions crons: the agent runs iff the
-  ingest succeeded.
+  + `python -m src.agent.main`). The explicit dependency replaces the 2-hour gap
+  between the two GitHub Actions crons: the agent runs iff the ingest succeeded.
 - **Parallel-run status** — the GitHub Actions crons (`ingest.yml`,
   `insights.yml`) remain the production schedulers for now. The DAG runs
-  Mondays **15:00 UTC** (3 h after the GH ingest, so the two never overlap);
-  its ingest no-ops cheaply on the unchanged SUSEP hash, and the insights task
+  Mondays **15:00 UTC**, ~3 h after the time of the GH ingest; whichever comes
+  second no-ops cheaply on the unchanged SUSEP hash. The insights task
   defaults **off** (`params.insights=false`) so the weekly report and e-mail
   aren't duplicated — manual validation runs pass `{"insights": true}`. At
   cutover: remove `schedule:` from both workflows (keep `workflow_dispatch`
-  as a fallback), revert the DAG cron to `0 12 * * 1` and flip the insights
+  as a fallback), give the DAG the cron of `ingest.yml` and flip the insights
   default to `true`.
 - **Secrets** — resolved at runtime from GCP Secret Manager through the
   Airflow secrets backend (`{{ var.value.anthropic_api_key }}`,
