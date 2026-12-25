@@ -14,7 +14,7 @@ from typing import Any
 import structlog
 from pydantic import ValidationError
 
-from src.deck.spec import Block, ContentSlide, CoverSlide, Deck, SummarySlide
+from src.deck.spec import Block, CoverSlide, Deck, SummarySlide
 from src.story.draft import ClosingDraft, CoverDraft, SlideDraft
 from src.story.edition import Edition
 from src.story.markdown import write_page
@@ -65,6 +65,7 @@ class Storyline:
         self.edition = edition
         self.coverage = coverage
         self.results = results
+        self.appendix: Sequence[Page] = ()  # written by code, printed after the agent's slides
         self._pages: dict[int, Page] = {}
         self._drafts: dict[int, dict[str, Any]] = {}
         self._rejected: set[int] = set()
@@ -185,8 +186,8 @@ class Storyline:
         """Whether what was accepted so far makes a deck, closed or not."""
         return len(self._pages) >= self.edition.slides[0]
 
-    def deck(self, corrections: Sequence[ContentSlide] = (), review: str = "") -> Deck:
-        """Cover, summary, pages, ``corrections`` and the method page.
+    def deck(self, review: str = "") -> Deck:
+        """Cover, summary, pages, appendix and the method page.
 
         A run cut short by its budget still publishes the pages that passed: the
         summary then lists their titles.
@@ -194,11 +195,11 @@ class Storyline:
         if not self.publishable:
             raise UnfinishedDeckError(f"the run ended early: {self._progress()}")
         month = f"{self.coverage.latest_month:%Y-%m}"
+        pages = self._numbered()
         slides = (
             self._cover(),
-            *(page.slide for page in self._numbered().values()),
-            *corrections,
-            method_page(self._numbered(), self.results(), self.coverage, review),
+            *(page.slide for page in pages.values()),
+            method_page(pages, self.results(), self.coverage, review),
         )
         return Deck(title=f"{DECK_TITLE} {month}", slides=slides)
 
@@ -229,8 +230,8 @@ class Storyline:
         }
 
     def _numbered(self) -> dict[int, Page]:
-        """Summary and pages under the number printed on them. The cover is page 1."""
-        return dict(enumerate([self._summary(), *self.pages], start=2))
+        """Every page but the cover and the method, under the number printed on it."""
+        return dict(enumerate([self._summary(), *self.pages, *self.appendix], start=2))
 
     def _summary(self) -> Page:
         return self._closing[0] if self._closing else _titles_as_summary(self.pages, self.coverage)

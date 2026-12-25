@@ -18,7 +18,7 @@ from pydantic import Field
 
 from src.deck.spec import Cell, Column, ContentSlide, Exhibit, Model, Table
 from src.deck.theme import Color
-from src.story.slides import Coverage
+from src.story.slides import Coverage, Page
 
 _FILE = Path(__file__).with_name("corrections.toml")
 
@@ -61,8 +61,8 @@ def _printed(entry: Mapping[str, Any]) -> Iterable[str]:
     return entry.get("corrections") or ()
 
 
-def corrections_page(batch: Batch, coverage: Coverage) -> ContentSlide:
-    return ContentSlide(
+def corrections_page(batch: Batch, coverage: Coverage) -> Page:
+    slide = ContentSlide(
         tracker="Correções",
         title=batch.title.format(editions=batch.editions),
         source=coverage.source(batch.note),
@@ -92,6 +92,7 @@ def corrections_page(batch: Batch, coverage: Coverage) -> ContentSlide:
             ),
         ),
     )
+    return Page(slide, frozenset())
 
 
 def _days(stems: Iterable[str]) -> str:

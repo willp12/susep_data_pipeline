@@ -49,7 +49,7 @@ flowchart LR
 
     subgraph TRA["Transformation<br/>(dbt build)"]
         STG[("staging<br/>stg_ses_seguros")]
-        FCT[("marts<br/>fct_seguros + dims<br/>official names · CNSeg · premio_emitido")]
+        FCT[("marts<br/>fct_seguros · fct_pulso + dims<br/>official names · CNSeg · premio_emitido")]
     end
 
     subgraph SRV["Serving — analytics"]
@@ -214,7 +214,8 @@ SUSEP publishes about once a month, so there are two editions:
   carries `cnseg_segmento` / `cnseg_grupo_1` / `cnseg_grupo_2` (via
   `dim_cnseg`), a curated crosswalk maintained in the seed
   `dbt/seeds/cnseg_ramos.csv` — a market cut parallel to SUSEP's. Update it by
-  re-exporting the `De_Para_Ramos` sheet.
+  re-exporting the `De_Para_Ramos` sheet. `linha` folds it into 15 lines of
+  business by the names people use, plus "Demais linhas" for the rest.
 - **Pro forma groups:** `pro_forma_group` says who holds each insurer's book
   today and applies it to the whole history, so a merger isn't read as growth
   (SUSEP's own economic group doesn't follow every merger, and a quarter of the
@@ -229,6 +230,13 @@ SUSEP publishes about once a month, so there are two editions:
   `premio_emitido2` is SUSEP's raw field, kept for traceability only.
 - **Tools (read-only):** `describe_table`, `sample_rows`, `run_sql` (mandatory
   dry-run + ~1 GiB per-query cap) and `read_report`.
+- **Market pulse:** `susep_ses_marts.fct_pulso` compares the loss ratio, the
+  commission and the growth of each line with what is normal for it: the median
+  of the 36 earlier 3-month windows. An alert is a rate 3 robust deviations or
+  more from normal, when the difference is worth R$ 200 million or more; in the
+  last 36 months, 12 had none and the busiest had four. Every edition has a page
+  with this table, written by code alone (`src/story/pulse.py`), and the agent
+  starts from the alerts.
 - **The agent writes messages, the code writes numbers** (`src/story/`): a slide
   arrives as a message, a chart and references to query cells, such as
   `{q4[last].bruta:pct1}`, and the code fills them in from the rows. A figure
@@ -443,7 +451,7 @@ susep-ses-pipeline/
 │   ├── deck/                     # slide engine: deck spec → editable .pptx → PDF
 │   └── chat/                     # multi-turn analyst chat (CLI + Streamlit)
 ├── dbt/
-│   ├── models/                   # staging (view) + marts (fct_seguros + dims)
+│   ├── models/                   # staging (view) + marts (fct_seguros, fct_pulso + dims)
 │   ├── seeds/                    # CNSeg lines crosswalk, pro forma groups, portfolio events
 │   └── macros/                   # br_to_numeric, generate_schema_name
 ├── reports/                      # local run scratch (source of truth = GCS bucket)

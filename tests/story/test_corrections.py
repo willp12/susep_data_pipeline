@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 from src.deck.builder import build_deck
-from src.deck.spec import Deck, Table
+from src.deck.spec import ContentSlide, Deck, Table
 from src.story.corrections import (
     corrections_page,
     load_batches,
@@ -13,7 +13,7 @@ from tests.story._data import COVERAGE
 
 
 def test_every_batch_fits_on_its_page(tmp_path: Path) -> None:
-    pages = tuple(corrections_page(batch, COVERAGE) for batch in load_batches())
+    pages = tuple(corrections_page(batch, COVERAGE).slide for batch in load_batches())
     assert build_deck(Deck(title="-", slides=pages), tmp_path / "deck.pptx") == []
 
 
@@ -27,11 +27,13 @@ def test_the_title_counts_each_edition_once() -> None:
     mentions = [stem for item in batch.items for stem in item.editions]
     assert batch.editions == len(set(mentions)) < len(mentions)
     page = corrections_page(batch, COVERAGE)
-    assert page.title.startswith(f"Correção: {batch.editions} edições")
+    assert page.slide.title.startswith(f"Correção: {batch.editions} edições")
 
 
 def test_same_day_editions_are_listed_once() -> None:
-    table = corrections_page(load_batches()[0], COVERAGE).exhibits[0].visual
+    slide = corrections_page(load_batches()[0], COVERAGE).slide
+    assert isinstance(slide, ContentSlide)
+    table = slide.exhibits[0].visual
     assert isinstance(table, Table)
     assert table.rows[0][-1] == "31/08, 26/10, 02/11, 09/11, 15/12"  # 26/10 had two
 

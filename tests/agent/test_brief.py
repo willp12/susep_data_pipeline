@@ -6,7 +6,7 @@ from src.agent.brief import build_system_prompt
 from src.story.corrections import load_batches
 from src.story.edition import EDITIONS
 from tests.agent._fakes import FakeStore
-from tests.story._data import COVERAGE
+from tests.story._data import COVERAGE, PULSE
 
 
 def _prompt(edition: str, mode: str, *, pending: bool = False) -> str:
@@ -16,6 +16,7 @@ def _prompt(edition: str, mode: str, *, pending: bool = False) -> str:
         coverage=COVERAGE,
         today=date(2026, 12, 28),
         store=FakeStore(),
+        pulse=PULSE,
         pending=load_batches() if pending else (),
     )
 
@@ -49,8 +50,8 @@ def test_what_was_wrong_and_what_merged_is_always_there() -> None:
     assert "Prudential: foi publicado" in prompt
     assert "## Fusões e migrações de carteira" in prompt
     assert "incorpora a XS2" in prompt
-    assert "don't write one" not in prompt
+    assert "A page with them goes out" not in prompt
 
 
 def test_the_agent_is_told_when_the_corrections_page_goes_out() -> None:
-    assert "don't write one" in _prompt("completa", "panorama", pending=True)
+    assert "A page with them goes out" in _prompt("completa", "panorama", pending=True)

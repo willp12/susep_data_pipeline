@@ -18,7 +18,7 @@ import src.agent.session as session
 from src.config import Settings
 from tests.agent._fakes import FakeClient, FakeServer
 from tests.agent._run import Harness
-from tests.story._data import COVERAGE, RESULTS
+from tests.story._data import COVERAGE, PULSE, RESULTS
 
 
 @pytest.fixture
@@ -30,7 +30,11 @@ def harness(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Harness:
         return FakeClient(options, scripts)
 
     def fake_run_sql(sql: str) -> dict[str, Any]:
-        rows = [dict(row) for row in RESULTS[int(sql.split()[-1])].rows]
+        if "fct_pulso" in sql:
+            result = PULSE.alerts if "WHERE alerta" in sql else PULSE.lines
+        else:
+            result = RESULTS[int(sql.split()[-1])]
+        rows = [dict(row) for row in result.rows]
         usage = {"bytes_estimated": 1, "bytes_processed": 1, "cache_hit": False, "job_id": "j"}
         return {"rows": rows, "row_count": len(rows), **usage}
 

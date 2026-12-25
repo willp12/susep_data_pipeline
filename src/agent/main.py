@@ -38,6 +38,7 @@ from src.agent.history import next_mode
 from src.agent.options import build_agent_options
 from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore, publish_run, reserve_stem
+from src.agent.pulse import read_pulse
 from src.agent.queries import render_queries_appendix
 from src.agent.report import render_report, write_edition
 from src.agent.reviewer import BUDGET_SHARE, Outcome, review_deck
@@ -49,6 +50,7 @@ from src.config import Settings, get_settings
 from src.story.corrections import corrections_page, pending_batches
 from src.story.edition import EDITIONS, FULL, plan_edition
 from src.story.markdown import write_deck
+from src.story.pulse import pulse_page
 from src.story.storyline import Storyline, UnfinishedDeckError
 
 log = structlog.get_logger(__name__)
@@ -102,13 +104,25 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
     pending = pending_batches(manifest)
 
     story = Storyline(due, coverage, query_results)
+    server = build_story_server(story)  # starts the query log, where the pulse comes first
+    pulse = read_pulse(coverage.latest_month)
+    story.appendix = [
+        pulse_page(pulse, coverage),
+        *(corrections_page(batch, coverage) for batch in pending),
+    ]
     budget_usd = settings.agent_max_budget_usd * due.budget
     options = build_agent_options(
         settings,
         system_prompt=build_system_prompt(
-            edition=due, mode=mode, coverage=coverage, today=today, store=store, pending=pending
+            edition=due,
+            mode=mode,
+            coverage=coverage,
+            today=today,
+            store=store,
+            pulse=pulse,
+            pending=pending,
         ),
-        server=build_story_server(story),
+        server=server,
         max_turns=settings.agent_max_turns,
         max_budget_usd=budget_usd,
         unattended=True,
@@ -126,10 +140,7 @@ async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dic
     )
     author, review = await _write_and_review(story, options, settings, budget_usd * BUDGET_SHARE)
 
-    deck = story.deck(
-        corrections=[corrections_page(batch, coverage) for batch in pending],
-        review=review.in_words(),
-    )
+    deck = story.deck(review.in_words())
     # Read again: this run took minutes, and another one may have published.
     stem = reserve_stem(today, store.load_manifest())
     query_log = get_query_log()

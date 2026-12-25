@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
+from src.story.pulse import Pulse
 from src.story.results import Result
 from src.story.slides import Coverage
 
@@ -134,3 +136,56 @@ def chart_slide(chart: dict[str, Any], unit: str, **changes: Any) -> dict[str, A
     """The same slide around another chart, without the panel."""
     exhibit = {"title": "O que o gráfico mostra", "unit": unit, "chart": chart}
     return slide(exhibits=[exhibit], panel=None, **changes)
+
+
+# --- the pulse ---
+
+
+def line(name: str, **changes: Any) -> dict[str, Any]:
+    """A line of business close to its normal."""
+    return {
+        "linha": name,
+        "premio_12m": 64.3e9,
+        "variacao_12m": 0.059,
+        "valor_crescimento": 0.039,
+        "normal_crescimento": 0.052,
+        "alerta_crescimento": False,
+        "valor_sinistralidade": 0.625,
+        "normal_sinistralidade": 0.597,
+        "alerta_sinistralidade": False,
+        "valor_comissao": 0.22,
+        "normal_comissao": 0.21,
+        "alerta_comissao": False,
+        **changes,
+    }
+
+
+def alert(name: str, **changes: Any) -> dict[str, Any]:
+    return {
+        "linha": name,
+        "indicador": "sinistralidade",
+        "valor": 2.03,
+        "normal": 0.657,
+        "desvios": 6.1,
+        "impacto": 967e6,
+        "meses_em_alerta": 3,
+        "principal_grupo": "Atradius",
+        "parte_do_grupo": 0.37,
+        **changes,
+    }
+
+
+def pulse(lines: Sequence[dict[str, Any]], *alerts: dict[str, Any]) -> Pulse:
+    return Pulse(
+        Result(1, "Pulso: cada linha", "SELECT 1", lines),
+        Result(2, "Pulso: alertas", "SELECT 2", alerts),
+    )
+
+
+PULSE = pulse(
+    [
+        line("Automóvel"),
+        line("Crédito", valor_sinistralidade=2.03, alerta_sinistralidade=True),
+    ],
+    alert("Crédito"),
+)

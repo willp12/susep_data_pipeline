@@ -10,9 +10,11 @@ from src.agent.glossary import build_glossary
 from src.agent.history import build_history_digest
 from src.agent.proforma import render_portfolio_notes
 from src.agent.publisher import ReportStore
+from src.agent.story_tools import preview
 from src.story.corrections import Batch, render_corrections
 from src.story.edition import Edition
 from src.story.guide import GUIDE
+from src.story.pulse import Pulse
 from src.story.results import month_name
 from src.story.slides import Coverage
 
@@ -38,6 +40,7 @@ def build_system_prompt(
     coverage: Coverage,
     today: date,
     store: ReportStore,
+    pulse: Pulse,
     pending: Collection[Batch] = (),
 ) -> str:
     """``pending`` are the corrections that go out on a page of this edition."""
@@ -47,10 +50,19 @@ def build_system_prompt(
         f"loaded on {coverage.loaded_on:%d/%m/%Y}. This edition takes {least} to {most} slides."
     )
     page = " A page with them goes out in this edition; don't write one." if pending else ""
+    lines, alerts = pulse.lines, pulse.alerts
     sections = {
         "How to write a slide": GUIDE,
         f"This edition: {edition.name}": "\n\n".join(
             filter(None, (facts, _read(edition.name), _MODES[mode]))
+        ),
+        "Pulso do mercado": (
+            "Code adds a page with this table to the deck, so don't write one. Both queries have "
+            f"already run, and your slides can point to them.\n\n`q{lines.number}`, every line "
+            "of business: premium in 12 months, and the rates of the last 3 months next to what "
+            f"is normal for that line.\n\n{preview(lines.rows)}\n\n`q{alerts.number}`, the "
+            "alerts: rates far from normal, with a lot of money in the distance (`impacto`). The "
+            f"rule is in the glossary, under `fct_pulso`.\n\n{preview(alerts.rows)}"
         ),
         "Histórico de edições": (
             "Titles of the latest editions and the questions they left open. Move the analysis "

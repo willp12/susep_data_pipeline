@@ -56,9 +56,10 @@ def test_the_text_and_the_data_match_the_deck(harness: Harness) -> None:
     assert "edition: curta" in text
     assert "| 3T26 | 51,5% |" in text
     purposes = [query["purpose"] for query in harness.record["queries"]]
-    assert purposes == ["query 1", "query 2", "query 3"]
+    assert [purpose.split(":")[0] for purpose in purposes[:2]] == ["Pulso", "Pulso"]
+    assert purposes[2:] == ["query 1", "query 2", "query 3"]
     queries_file = harness.store.download_text(harness.entry["queries_path"])
-    assert "## Query 2: query 2" in queries_file
+    assert "## Query 4: query 2" in queries_file
 
 
 def test_the_session_is_limited_to_the_edition(harness: Harness) -> None:
@@ -72,6 +73,24 @@ def test_the_session_is_limited_to_the_edition(harness: Harness) -> None:
     assert isinstance(given, dict)
     prompt = Path(given["path"]).read_text(encoding="utf-8")
     assert "This edition takes 2 to 3 slides" in prompt
+
+
+def test_the_pulse_goes_out_in_every_edition(harness: Harness) -> None:
+    harness.run()
+    page = harness.text.split("### 5. ")[1].split("\n### ")[0]
+    assert page.startswith("A linha Crédito está fora do padrão em out/26")
+    assert "| **Crédito** | 64,3 |" in page
+    assert "| 1 | Pulso: cada linha e o seu normal, até out/26 | 2 | 5 |" in harness.text
+
+
+def test_the_author_starts_from_the_alerts(harness: Harness) -> None:
+    harness.run()
+    given = harness.author.options and harness.author.options.system_prompt
+    assert isinstance(given, dict)
+    prompt = Path(given["path"]).read_text(encoding="utf-8")
+    section = prompt.split("## Pulso do mercado")[1].split("\n## ")[0]
+    assert "`q2`, the alerts" in section
+    assert "Crédito | sinistralidade | 2.03 | 0.657" in section
 
 
 def test_pending_corrections_go_out_once(harness: Harness) -> None:

@@ -14,11 +14,23 @@ from tests.story._data import chart_slide, closing, slide
 
 
 async def call(tools: Tools, name: str, **arguments: Any) -> str:
-    """Use a tool that has to work."""
-    answer = await tools[name](arguments)
+    """Use a tool that has to work. Scripts call the author's own queries q1, q2..."""
+    answer = await tools[name](_after_the_pulse(arguments))
     assert "is_error" not in answer, answer
     text: str = answer["content"][0]["text"]
     return text
+
+
+def _after_the_pulse(draft: Any) -> Any:
+    """The same references, as the run numbers them: two queries went before."""
+    match draft:
+        case dict():
+            return {k: v + 2 if k == "query" else _after_the_pulse(v) for k, v in draft.items()}
+        case list():
+            return [_after_the_pulse(value) for value in draft]
+        case str():
+            return re.sub(r"\bq(\d+)", lambda found: f"q{int(found[1]) + 2}", draft)
+    return draft
 
 
 # --- the author ---

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import tempfile
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -160,7 +160,7 @@ def _judge(
         slide = kind(
             **parts,
             source=coverage.source(note, reader.used),
-            notes=_trace(reader, draft.checks),
+            notes=trace([reader.result(number) for number in sorted(reader.used)], draft.checks),
         )
     except ValidationError as error:
         return Verdict(problems=tuple(explain(error)))
@@ -182,14 +182,16 @@ def _test_claims(checks: Sequence[Check], headlines: Sequence[str], reader: Read
                 )
 
 
-def _trace(reader: Reader, checks: Sequence[Check]) -> str:
+def trace(queries: Iterable[Result], checks: Sequence[Check] = ()) -> str:
     """Speaker notes: the tests this slide passed and the SQL behind it."""
-    tested = "\n".join(f"- {check.claim}: {check.test}" for check in checks)
-    queries = [reader.result(number) for number in sorted(reader.used)]
-    sources = "\n\n".join(
+    parts = ["Rastreabilidade"]
+    if checks:
+        tested = "\n".join(f"- {check.claim}: {check.test}" for check in checks)
+        parts.append(f"Afirmações testadas\n{tested}")
+    parts.extend(
         f"Query {q.number}: {q.purpose} ({len(q.rows)} linhas)\n{q.sql.strip()}" for q in queries
     )
-    return f"Rastreabilidade\n\nAfirmações testadas\n{tested}\n\n{sources}"
+    return "\n\n".join(parts)
 
 
 def _overflow(slide: Slide) -> list[str]:

@@ -41,8 +41,8 @@ def test_the_reviewer_gets_every_page_with_its_image_and_its_queries(harness: Ha
     assert asked(message) == [0, 1, 2]
     assert "## Slide 0 (summary)" in message
     assert "| 3T26 | 51,5% |" in message
-    assert "- a maior da série: `q2[last].maior`" in message
-    assert "## q3: query 3\n\nSELECT 3\n\n3 rows\nlinha | premio" in message
+    assert "- a maior da série: `q4[last].maior`" in message
+    assert "## q5: query 3\n\nSELECT 3\n\n3 rows\nlinha | premio" in message
     images = [b["source"]["data"] for b in harness.reviewer.heard[0] if b["type"] == "image"]
     # The cover is page 1, and nobody reviews it.
     assert [base64.b64decode(image) for image in images] == [b"page 2", b"page 3", b"page 4"]
@@ -78,9 +78,9 @@ def test_the_reviewer_gets_each_query_once(harness: Harness) -> None:
     harness.reviewer.turns = [finds({2: finding()}), finds({})]
     harness.run()
     again = harness.reviewer.text(2)
-    assert "Queries: q2, q3, q5" in again
-    assert "## q5: de novo" in again
-    assert "## q3" not in again
+    assert "Queries: q4, q5, q7" in again
+    assert "## q7: de novo" in again
+    assert "## q5" not in again
 
 
 def test_an_adjustment_is_raised_only_once(harness: Harness) -> None:
@@ -174,7 +174,7 @@ def test_the_reviewer_checks_the_data_on_its_own(harness: Harness) -> None:
     harness.reviewer.turns = [check]
     harness.run()
     assert harness.record["review"]["queries"] == ["SELECT 3"]
-    assert harness.entry["queries_run"] == 4  # the author's
+    assert harness.entry["queries_run"] == 6  # the pulse's and the author's
 
 
 def test_an_incomplete_review_goes_back(harness: Harness) -> None:

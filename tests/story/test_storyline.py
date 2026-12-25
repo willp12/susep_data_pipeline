@@ -6,9 +6,10 @@ import pytest
 from src.deck.spec import ContentSlide, CoverSlide, SummarySlide
 from src.story.corrections import corrections_page, load_batches
 from src.story.edition import SHORT
+from src.story.pulse import pulse_page
 from src.story.results import Result
 from src.story.storyline import Storyline, UnfinishedDeckError
-from tests.story._data import COVERAGE, RESULTS, chart_slide, closing, slide
+from tests.story._data import COVERAGE, PULSE, RESULTS, chart_slide, closing, slide
 
 
 @pytest.fixture
@@ -98,18 +99,22 @@ def test_a_bad_closing_is_explained(
     assert "Call close_deck" in story.missing
 
 
-def test_the_deck_has_cover_summary_pages_corrections_and_method(story: Storyline) -> None:
+def test_the_deck_has_cover_summary_pages_appendix_and_method(story: Storyline) -> None:
     _fill(story)
     story.close(closing())
-    page = corrections_page(load_batches()[0], COVERAGE)
-    deck = story.deck([page])
+    story.appendix = [
+        pulse_page(PULSE, COVERAGE),
+        corrections_page(load_batches()[0], COVERAGE),
+    ]
+    deck = story.deck()
 
     kinds = [type(item) for item in deck.slides]
-    assert kinds == [CoverSlide, SummarySlide, *[ContentSlide] * 4]
+    assert kinds == [CoverSlide, SummarySlide, *[ContentSlide] * 5]
     assert [item.tracker for item in deck.slides[1:]] == [  # type: ignore[union-attr]
         "Sumário executivo",
         "1  Sinistralidade",
         "2  Mercado",
+        "Pulso do mercado",
         "Correções",
         "Metodologia e rastreabilidade",
     ]

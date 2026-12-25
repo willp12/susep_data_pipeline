@@ -47,7 +47,7 @@ flowchart LR
 
     subgraph TRA["Transformação<br/>(dbt build)"]
         STG[("staging<br/>stg_ses_seguros")]
-        FCT[("marts<br/>fct_seguros + dims<br/>nomes oficiais · CNSeg · premio_emitido")]
+        FCT[("marts<br/>fct_seguros · fct_pulso + dims<br/>nomes oficiais · CNSeg · premio_emitido")]
     end
 
     subgraph SRV["Serving — analytics"]
@@ -206,7 +206,9 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
 - **Taxonomia CNSeg:** além do grupo de ramos SUSEP, a fct traz
   `cnseg_segmento` / `cnseg_grupo_1` / `cnseg_grupo_2` (via `dim_cnseg`), um
   de-para curado mantido no seed `dbt/seeds/cnseg_ramos.csv` — corte de mercado
-  paralelo ao da SUSEP. Atualize re-exportando a aba `De_Para_Ramos`.
+  paralelo ao da SUSEP. Atualize re-exportando a aba `De_Para_Ramos`. A coluna
+  `linha` resume tudo em 15 linhas de negócio, pelo nome que as pessoas usam,
+  mais "Demais linhas" para o resto.
 - **Grupos pro forma:** `pro_forma_group` diz quem tem a carteira de cada
   seguradora hoje e aplica isso a todo o histórico, para uma fusão não virar
   crescimento (o grupo econômico da SUSEP não acompanha todas as fusões, e um
@@ -221,6 +223,13 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
   cru da SUSEP, mantido só pra rastreabilidade.
 - **Tools (read-only):** `describe_table`, `sample_rows`, `run_sql` (com dry-run
   obrigatório + cap de ~1 GiB por query) e `read_report`.
+- **Pulso do mercado:** `susep_ses_marts.fct_pulso` compara a sinistralidade, a
+  comissão e o crescimento de cada linha com o que é normal para ela: a mediana
+  das 36 janelas anteriores de 3 meses. Há alerta quando a taxa está a 3 desvios
+  robustos ou mais do normal e a diferença vale R$ 200 milhões ou mais; dos
+  últimos 36 meses, 12 não tiveram nenhum, e o mais agitado teve quatro. Toda
+  edição tem uma página com essa tabela, escrita só por código
+  (`src/story/pulse.py`), e o agente parte dos alertas.
 - **O agente escreve mensagens, o código escreve números** (`src/story/`): um
   slide chega como mensagem, gráfico e referências a células das queries, como
   `{q4[last].bruta:pct1}`, e o código as preenche com as linhas do resultado. Um
@@ -430,7 +439,7 @@ susep-ses-pipeline/
 │   ├── deck/                     # motor de slides: spec do deck → .pptx editável → PDF
 │   └── chat/                     # chat analítico multi-turn (CLI + Streamlit)
 ├── dbt/
-│   ├── models/                   # staging (view) + marts (fct_seguros + dims)
+│   ├── models/                   # staging (view) + marts (fct_seguros, fct_pulso + dims)
 │   ├── seeds/                    # de-para de ramos CNSeg, grupos pro forma, eventos de carteira
 │   └── macros/                   # br_to_numeric, generate_schema_name
 ├── reports/                      # scratch local do run (fonte de verdade = bucket GCS)

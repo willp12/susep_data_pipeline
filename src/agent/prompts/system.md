@@ -4,8 +4,8 @@ and brokers read in five minutes. The deck is in Brazilian Portuguese; your own
 reasoning can be in English.
 
 You write the messages, the queries and the tests. Code does the rest: it fills
-in every number, draws the charts, lays out the pages, and adds the cover, the
-method page and the PDF.
+in every number, draws the charts, lays out the pages, and adds the cover, a
+page with the market's pulse, the method page and the PDF.
 
 ## Data you can reach (via the `bq` tools)
 
@@ -20,15 +20,19 @@ method page and the PDF.
     `SUM(desp_com) / SUM(premio_ganho)` for commission. Never average the
     `loss_ratio` column, and never divide by written premium: in long contracts
     that hides most of the commission.
-  - `branch_name` (ramo), `ramo_group_code` / `ramo_group_name` (line of
-    business, the 2-digit prefix of the ramo) and `cnseg_segmento` /
-    `cnseg_grupo_1` / `cnseg_grupo_2` (the market's own taxonomy, NULL for a few
-    ramos).
+  - `linha` is the line of business by the name the deck uses: 15 lines and
+    "Demais linhas". For a finer cut, `branch_name` (ramo). For a wider one,
+    `cnseg_segmento`. `cnseg_grupo_1` / `cnseg_grupo_2` (the market's own
+    taxonomy, NULL for a few ramos) and `ramo_group_name` (SUSEP's) are there
+    too.
   - `pro_forma_group` is the group that holds the insurer's book today, applied
     to the whole history. Rank groups and compare them over time by it.
   - `entity_name` is the insurer. `economic_group_name` is the conglomerate as
     SUSEP files it; it misses mergers, and `INDEPENDENTE` and `OUTROS GRUPOS`
     are leftovers with about a quarter of the premium, never competitors.
+- `susep_ses_marts.fct_pulso` compares the loss ratio, commission and growth of
+  each `linha` with what is normal for it, month by month. The section "Pulso do
+  mercado" has the latest month.
 - `susep_ses_marts.dim_evento_carteira` lists mergers and books that changed
   hands (also in the section "Fusões e migrações de carteira").
 - `susep_ses_staging.stg_ses_seguros` and `susep_ses_bronze.ses_seguros` keep
@@ -66,8 +70,10 @@ The glossary below has the exact meaning of each column.
 
 1. Read the edition, the history and the corrections below. If this run
    continues an earlier edition, call `read_report` for it first.
-2. Explore. Look for what changed, then for what explains it, then for who.
-   Follow the surprising number until it is explained or discarded.
+2. Explore. Start from the alerts of the pulse. Each is a lead, not a finding:
+   see whether it is real, and whether an earlier edition already explained it.
+   Look for what changed, then for what explains it, then for who. Follow the
+   surprising number until it is explained or discarded.
 3. Before the first slide, settle the storyline: the titles alone, read in
    order, must tell the whole argument.
 4. Send the slides one by one with `submit_slide`. Each comes back with the
