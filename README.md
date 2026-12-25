@@ -91,6 +91,17 @@ Design points:
   and a run loads the ones that are behind (`src/bronze/unzip_tables.py`). So a
   table added to the pipeline gets its data on the next run, without waiting for
   SUSEP to publish, and one bad file doesn't hold back the rest.
+- **A bad file stays out**: SUSEP restates its whole history in every zip, so a
+  cut file would rewrite thirty years of figures. Before a new one is stored,
+  `src/ingestion/guard.py` compares it with the last load, month by month: no
+  month may vanish, nor change by more than 5% in rows or 10% in an amount, and
+  a new month has to look like the one before. In 25 real loads no month changed
+  by more than 1.1% in rows or 3.6% in an amount. The other ten files are
+  refused with under 95% of the rows of their table. A refusal leaves the tables
+  as they were and fails the run. If SUSEP did restate its data, run the
+  ingestion with `--accept-changes`. After the load, `dbt` checks that no key
+  repeats, and warns of recent codes without a name and of large insurers
+  missing from the newest month.
 - **The GCS bucket is the source of truth for reports** — no reports in git;
   `manifest.json` (titles, open questions, corrections) gives runs cheap memory.
 - **Same core, two modes**: the weekly agent (one-shot) and the chat
@@ -454,7 +465,8 @@ key required:
   so a merged model or seed reaches the marts within a week. On a new
   period: a notice e-mail (sent by the pipeline itself) + triggers
   `insights.yml`. One ingest at a time (`concurrency`), since it writes to
-  GCS/BQ and rebuilds the marts.
+  GCS/BQ and rebuilds the marts. The manual run has an `accept_changes` box, for
+  a file that was refused and is right.
 - **`ci.yml`** — on push/PR: ruff + mypy + pytest + secret scan (gitleaks).
 - **Required secrets/vars:** secrets `ANTHROPIC_API_KEY` (or
   `CLAUDE_CODE_OAUTH_TOKEN` — bills the subscription, see below),

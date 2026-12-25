@@ -17,6 +17,11 @@ on:
   schedule:
     - cron: "0 12 * * 1" # Mondays 12:00 UTC ≈ 09:00 BRT
   workflow_dispatch:
+    inputs:
+      accept_changes:
+        description: "Load SUSEP's files even if they changed the history or came smaller"
+        type: boolean
+        default: false
 
 permissions:
   contents: read # checkout only
@@ -63,7 +68,8 @@ jobs:
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
           REPORT_EMAIL_FROM: ${{ secrets.REPORT_EMAIL_FROM }}
-        run: uv run python -m src.main
+        # The input is a boolean, so what goes into the shell is one of two constants.
+        run: uv run python -m src.main ${{ inputs.accept_changes && '--accept-changes' || '' }}
 
       - name: Trigger the insights report on a new period
         if: steps.ingest.outputs.status == 'ingested'

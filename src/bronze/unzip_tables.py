@@ -7,7 +7,8 @@ history in every dump and the raw zips in GCS keep the old ones.
 A label on each table says which zip it came from, and a run loads the tables
 whose label isn't the newest zip in the bucket. So the same step covers a new
 dump, a table added to ``TABLES`` since the last one, and a run that stopped
-halfway.
+halfway. A file that comes much smaller than the table isn't loaded: the table
+keeps its last good load, and every run tries again.
 
 Format, confirmed on the real zip: ';'-separated, cp1252, stray quotes in the
 names of companies, codes padded with spaces. Everything lands as a trimmed
@@ -59,6 +60,7 @@ TABLES = (
 
 _LABEL = "raw_zip"
 _CHUNK_CHARS = 1024 * 1024
+_MIN_SHARE_OF_ROWS = 0.95  # of the table: each file has the whole history, and only grows
 
 
 class Refresh(NamedTuple):
@@ -104,6 +106,19 @@ def _loaded_from(client: bigquery.Client, table_id: str) -> str | None:
     return labels.get(_LABEL)
 
 
+def _refuse_if_cut(client: bigquery.Client, parquet: Path, table_id: str) -> None:
+    try:
+        rows_now = int(client.get_table(table_id).num_rows or 0)
+    except NotFound:
+        return
+    rows = pl.scan_parquet(parquet).select(pl.len()).collect().item()
+    if rows < _MIN_SHARE_OF_ROWS * rows_now:
+        raise RuntimeError(
+            f"the file has {rows:,} rows and the table {rows_now:,}. "
+            "If that is right, run the ingestion again with --accept-changes."
+        )
+
+
 def _load(client: bigquery.Client, parquet: Path, table_id: str, label: str) -> int:
     job_config = bigquery.LoadJobConfig(
         source_format=bigquery.SourceFormat.PARQUET,
@@ -118,8 +133,13 @@ def _load(client: bigquery.Client, parquet: Path, table_id: str, label: str) -> 
     return int(job.output_rows or 0)
 
 
-def refresh_tables(*, client: bigquery.Client | None = None) -> Refresh:
-    """Load every table that doesn't come from the newest zip in the bucket."""
+def refresh_tables(
+    *, accept_changes: bool = False, client: bigquery.Client | None = None
+) -> Refresh:
+    """Load every table that doesn't come from the newest zip in the bucket.
+
+    ``accept_changes`` also loads the files that came much smaller.
+    """
     settings = get_settings()
     newest = gcs.newest_object(settings.gcs_data_bucket, "raw/")
     if newest is None:
@@ -143,6 +163,8 @@ def refresh_tables(*, client: bigquery.Client | None = None) -> Refresh:
             for table in stale:
                 try:
                     parquet = to_parquet(archive, table.member, folder)
+                    if not accept_changes:
+                        _refuse_if_cut(client, parquet, f"{dataset}.{table.name}")
                     rows = _load(client, parquet, f"{dataset}.{table.name}", label)
                 except Exception:
                     # One bad file can't hold back the others, nor the marts.

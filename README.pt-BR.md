@@ -88,6 +88,17 @@ Pontos de desenho:
   veio, e o run carrega as que estão atrasadas (`src/bronze/unzip_tables.py`).
   Assim, uma tabela que entra na pipeline recebe os dados no run seguinte, sem
   esperar a SUSEP publicar, e um arquivo com problema não segura os outros.
+- **Arquivo ruim não entra**: a SUSEP reescreve o histórico inteiro a cada zip,
+  então um arquivo cortado mudaria trinta anos de números. Antes de guardar um
+  novo, `src/ingestion/guard.py` o compara com a última carga, mês a mês: nenhum
+  mês pode sumir, nem mudar mais de 5% em linhas ou 10% em algum valor, e o mês
+  novo tem de se parecer com o anterior. Em 25 cargas reais, nenhum mês mudou
+  mais de 1,1% em linhas ou 3,6% em algum valor. Os outros dez arquivos são
+  recusados com menos de 95% das linhas da tabela. A recusa deixa as tabelas como
+  estavam e faz o run falhar. Se a SUSEP de fato refez os dados, rode a ingestão
+  com `--accept-changes`. Depois da carga, o `dbt` confere se nenhuma chave se
+  repete, e avisa de código recente sem nome e de seguradora grande que falta no
+  mês mais novo.
 - **O bucket GCS é a fonte de verdade dos reports** — nada de report no git; o
   `manifest.json` (títulos, perguntas em aberto, correções) dá memória barata aos
   runs.
@@ -442,7 +453,8 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
   modelo ou seed mergeado chega aos marts em até uma semana. Em período
   novo: e-mail de aviso (pelo próprio pipeline) + dispara o `insights.yml`.
   Um ingest por vez (`concurrency`), pois escreve no GCS/BQ e reconstrói os
-  marts.
+  marts. O disparo manual tem a opção `accept_changes`, para um arquivo que foi
+  recusado e está certo.
 - **`ci.yml`** — em push/PR: ruff + mypy + pytest + scan de segredos (gitleaks).
 - **Secrets/vars necessários:** secrets `ANTHROPIC_API_KEY` (ou
   `CLAUDE_CODE_OAUTH_TOKEN` — cobra na assinatura, ver abaixo),

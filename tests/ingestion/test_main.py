@@ -18,12 +18,12 @@ from src.bronze.unzip_tables import Refresh
 
 @pytest.fixture(autouse=True)
 def _tables_are_current(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m, "refresh_tables", lambda: Refresh([], []))
+    monkeypatch.setattr(m, "refresh_tables", lambda **_: Refresh([], []))
 
 
 def test_run_short_circuits_on_no_change(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        m, "run_raw_ingest", lambda: {"status": "no_change", "period": "202602", "gcs_uri": ""}
+        m, "run_raw_ingest", lambda **_: {"status": "no_change", "period": "202602", "gcs_uri": ""}
     )
     monkeypatch.setattr(m, "marts_are_current", lambda dbt_dir: True)
     # Downstream steps must NOT run on no_change.
@@ -40,7 +40,7 @@ def test_run_rebuilds_marts_when_dbt_changed_without_new_data(
     # A merged change to a model or a seed must not wait for the next dump.
     calls: list[str] = []
     monkeypatch.setattr(
-        m, "run_raw_ingest", lambda: {"status": "no_change", "period": "202602", "gcs_uri": ""}
+        m, "run_raw_ingest", lambda **_: {"status": "no_change", "period": "202602", "gcs_uri": ""}
     )
     monkeypatch.setattr(m, "marts_are_current", lambda dbt_dir: False)
     monkeypatch.setattr(m, "run_bronze_build", lambda uri: pytest.fail("bronze ran"))
@@ -56,10 +56,10 @@ def test_run_rebuilds_marts_when_a_table_was_behind(monkeypatch: pytest.MonkeyPa
     # new, and the dbt project may have been built already.
     calls: list[str] = []
     monkeypatch.setattr(
-        m, "run_raw_ingest", lambda: {"status": "no_change", "period": "202602", "gcs_uri": ""}
+        m, "run_raw_ingest", lambda **_: {"status": "no_change", "period": "202602", "gcs_uri": ""}
     )
     monkeypatch.setattr(m, "marts_are_current", lambda dbt_dir: True)
-    monkeypatch.setattr(m, "refresh_tables", lambda: Refresh(["ses_uf"], []))
+    monkeypatch.setattr(m, "refresh_tables", lambda **_: Refresh(["ses_uf"], []))
     monkeypatch.setattr(m, "_run_dbt_build", lambda: calls.append("dbt"))
 
     assert m.run()["status"] == "no_change"
@@ -71,14 +71,14 @@ def test_run_full_pipeline_on_ingested(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         m,
         "run_raw_ingest",
-        lambda: {"status": "ingested", "period": "202603", "gcs_uri": "gs://b/raw/x.zip"},
+        lambda **_: {"status": "ingested", "period": "202603", "gcs_uri": "gs://b/raw/x.zip"},
     )
     monkeypatch.setattr(
         m, "run_bronze_build", lambda uri: calls.append("bronze") or {"bronze_gcs_uri": "gs://b/p"}
     )
     monkeypatch.setattr(m, "run_bronze_load", lambda uri: calls.append("load") or {})
     monkeypatch.setattr(
-        m, "refresh_tables", lambda: calls.append("tables") or Refresh(["ses_uf"], [])
+        m, "refresh_tables", lambda **_: calls.append("tables") or Refresh(["ses_uf"], [])
     )
     monkeypatch.setattr(m, "_run_dbt_build", lambda: calls.append("dbt"))
 
@@ -94,11 +94,11 @@ def test_a_table_that_fails_does_not_hold_back_the_marts_but_fails_the_run(
     monkeypatch.setattr(
         m,
         "run_raw_ingest",
-        lambda: {"status": "ingested", "period": "202603", "gcs_uri": "gs://b/raw/x.zip"},
+        lambda **_: {"status": "ingested", "period": "202603", "gcs_uri": "gs://b/raw/x.zip"},
     )
     monkeypatch.setattr(m, "run_bronze_build", lambda uri: {"bronze_gcs_uri": "gs://b/p"})
     monkeypatch.setattr(m, "run_bronze_load", lambda uri: {})
-    monkeypatch.setattr(m, "refresh_tables", lambda: Refresh(["ses_cias"], ["ses_uf"]))
+    monkeypatch.setattr(m, "refresh_tables", lambda **_: Refresh(["ses_cias"], ["ses_uf"]))
     monkeypatch.setattr(m, "_run_dbt_build", lambda: calls.append("dbt"))
 
     with pytest.raises(RuntimeError, match="ses_uf"):
@@ -129,13 +129,13 @@ def test_main_emits_github_output_and_notifies(
 ) -> None:
     gh_output = tmp_path / "gh_output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
-    monkeypatch.setattr(m, "run", lambda: {"status": "ingested", "period": "202603"})
+    monkeypatch.setattr(m, "run", lambda **_: {"status": "ingested", "period": "202603"})
     notified: list[str] = []
     monkeypatch.setattr(
         m, "send_ingest_notification", lambda *, period: notified.append(period) or "sent"
     )
 
-    rc = m.main()
+    rc = m.main([])
     assert rc == 0
     written = gh_output.read_text(encoding="utf-8")
     assert "status=ingested" in written
@@ -145,20 +145,41 @@ def test_main_emits_github_output_and_notifies(
 
 def test_main_no_notify_on_no_change(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
-    monkeypatch.setattr(m, "run", lambda: {"status": "no_change", "period": ""})
+    monkeypatch.setattr(m, "run", lambda **_: {"status": "no_change", "period": ""})
     monkeypatch.setattr(
         m, "send_ingest_notification", lambda **kw: pytest.fail("notified on no_change")
     )
 
-    assert m.main() == 0
+    assert m.main([]) == 0
 
 
 def test_main_returns_1_on_exception(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom() -> dict[str, str]:
+    def boom(*, accept_changes: bool) -> dict[str, str]:
         raise RuntimeError("pipeline blew up")
 
     monkeypatch.setattr(m, "run", boom)
-    assert m.main() == 1
+    assert m.main([]) == 1
+
+
+@pytest.mark.parametrize(("argv", "accepted"), [([], False), (["--accept-changes"], True)])
+def test_only_the_flag_lets_in_what_the_steps_would_refuse(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], accepted: bool
+) -> None:
+    seen: list[bool] = []
+
+    def ingest(*, accept_changes: bool) -> dict[str, str]:
+        seen.append(accept_changes)
+        return {"status": "no_change", "period": "202602", "gcs_uri": ""}
+
+    def refresh(*, accept_changes: bool) -> Refresh:
+        seen.append(accept_changes)
+        return Refresh([], [])
+
+    monkeypatch.setattr(m, "run_raw_ingest", ingest)
+    monkeypatch.setattr(m, "refresh_tables", refresh)
+    monkeypatch.setattr(m, "marts_are_current", lambda dbt_dir: True)
+    assert m.main(argv) == 0
+    assert seen == [accepted, accepted]
 
 
 def test_emit_github_output_noop_without_env(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -54,8 +54,9 @@ def test_amounts_stay_as_text_and_empty_cells_are_null(tmp_path: Path) -> None:
 class _FakeClient:
     """Stands in for bigquery.Client: tables by name, with their label and rows."""
 
-    def __init__(self, labels: dict[str, str | None]) -> None:
+    def __init__(self, labels: dict[str, str | None], num_rows: int = 1) -> None:
         self.labels = labels
+        self.num_rows = num_rows  # of every table, before any load
         self.rows: dict[str, list[dict[str, Any]]] = {}
 
     def get_table(self, table_id: str) -> Any:
@@ -63,7 +64,8 @@ class _FakeClient:
         if name not in self.labels:
             raise NotFound(name)
         label = self.labels[name]
-        return SimpleNamespace(name=name, labels={"raw_zip": label} if label else {})
+        labels = {"raw_zip": label} if label else {}
+        return SimpleNamespace(name=name, labels=labels, num_rows=self.num_rows)
 
     def load_table_from_file(self, fh: Any, table_id: str, *, job_config: Any) -> Any:
         assert job_config.write_disposition == "WRITE_TRUNCATE"
@@ -121,6 +123,30 @@ def test_a_file_missing_from_the_zip_does_not_stop_the_others(
     assert ut.refresh_tables(client=client) == (["b"], ["a"])
     # It keeps the rows and the label it had, so the next run tries again.
     assert client.labels == {"a": "older", "b": LABEL}
+
+
+def test_a_file_that_comes_cut_does_not_replace_the_table(bucket: list[str]) -> None:
+    client = _FakeClient({"a": "older", "b": LABEL}, num_rows=3)  # and the file has 2
+    assert ut.refresh_tables(client=client) == ([], ["a"])
+    assert client.rows == {}
+    assert client.labels["a"] == "older"
+
+
+def test_a_smaller_file_goes_in_when_someone_accepts_it(bucket: list[str]) -> None:
+    client = _FakeClient({"a": "older", "b": LABEL}, num_rows=3)
+    assert ut.refresh_tables(accept_changes=True, client=client) == (["a"], [])
+
+
+@pytest.mark.parametrize(("rows", "refused"), [(94, True), (95, False), (120, False)])
+def test_a_few_rows_less_are_no_cut(tmp_path: Path, rows: int, refused: bool) -> None:
+    parquet = tmp_path / "t.parquet"
+    pl.DataFrame({"x": ["1"] * rows}).write_parquet(parquet)
+    client: Any = _FakeClient({"a": "older"}, num_rows=100)
+    if refused:
+        with pytest.raises(RuntimeError, match="94 rows and the table 100"):
+            ut._refuse_if_cut(client, parquet, "proj.susep_ses_bronze.a")
+    else:
+        ut._refuse_if_cut(client, parquet, "proj.susep_ses_bronze.a")
 
 
 def test_nothing_to_do_before_the_first_ingest(

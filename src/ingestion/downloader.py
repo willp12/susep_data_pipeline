@@ -1,4 +1,4 @@
-"""Raw-ingest step: scrape → download → hash → dedupe → upload to GCS → log.
+"""Raw-ingest step: scrape → download → hash → dedupe → check → upload to GCS → log.
 
 End-to-end this module owns everything between "what's the current URL?" and
 "there's a row in ingestion_log + (maybe) a zip in gs://…/raw/". The bronze
@@ -16,6 +16,10 @@ Dedup contract (two tiers):
 
 Either tier, on no change, writes a ``'no_change'`` row and skips the upload.
 
+A new dump is checked before the upload (see ``guard``). One that is refused
+writes a ``'failed'`` row and stops the run there, so ``raw/`` only holds dumps
+that the next steps can trust, and the next run tries again.
+
 GCS object layout (partitioned by ingestion date, timestamped so repeated
 re-ingests of the same day don't clobber each other):
 
@@ -26,10 +30,9 @@ Where ``stem`` is the SUSEP filename without the ``.zip`` suffix (e.g.
 
 Intentionally narrow scope for the MVP:
 
-- No ``failed`` status writes. The schema supports it, but a failed run has no
-  authoritative file_hash to record, and the REQUIRED column would force us to
-  fabricate a placeholder. Failures surface as exceptions + non-zero exit for
-  now; we'll revisit when we add alerting.
+- A refused dump is the only failure that writes a ``failed`` row. The others
+  have no file_hash to record, and the column is REQUIRED: they surface as
+  exceptions + non-zero exit.
 - Downloads to a ``tempfile.TemporaryDirectory`` so partial files can't leak
   into subsequent runs.
 """
@@ -45,6 +48,7 @@ import httpx
 import structlog
 
 from src.config import get_settings
+from src.ingestion.guard import SuspiciousDumpError, check_dump
 from src.ingestion.hasher import sha256_file
 from src.ingestion.scraper import SUSEP_SSL_CONTEXT, LatestZipInfo, get_latest_zip_info
 from src.state.ingestion_log import get_latest_ingested_metadata, insert_entry
@@ -108,8 +112,12 @@ def _build_raw_key(filename: str, run_ts: datetime) -> str:
     return f"raw/{date_part}/{stem}_{ts_part}.zip"
 
 
-def run_raw_ingest() -> dict[str, str]:
-    """Full raw-ingest flow. Returns a summary dict for the CLI/tests."""
+def run_raw_ingest(*, accept_changes: bool = False) -> dict[str, str]:
+    """Full raw-ingest flow. Returns a summary dict for the CLI/tests.
+
+    ``accept_changes`` lets in a dump that doesn't look like the last one, for
+    when someone has checked that SUSEP did restate its history.
+    """
     settings = get_settings()
     if not settings.gcp_project_id:
         raise RuntimeError(
@@ -187,6 +195,20 @@ def run_raw_ingest() -> dict[str, str]:
                 "gcs_uri": "",
                 "period": period or "",
             }
+
+        try:
+            check_dump(tmp_path, accept_changes=accept_changes)
+        except SuspiciousDumpError:
+            insert_entry(
+                file_name=info.filename,
+                file_hash=file_hash,
+                source_url=info.url,
+                status="failed",
+                period=period,
+                generated_at=generated_at,
+                run_timestamp=run_ts,
+            )
+            raise
 
         key = _build_raw_key(info.filename, run_ts)
         gcs_uri = gcs.upload_file(tmp_path, settings.gcs_data_bucket, key)

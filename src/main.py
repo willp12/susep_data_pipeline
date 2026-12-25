@@ -27,6 +27,7 @@ so the BQ profile (``profiles.yml``) resolves against the current `.env`.
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import subprocess
@@ -87,17 +88,20 @@ def _run_dbt_build() -> None:
     log.info("main.dbt.build.ok")
 
 
-def run() -> dict[str, str]:
+def run(*, accept_changes: bool = False) -> dict[str, str]:
     """Execute the full pipeline once. Returns {status, period}.
 
     ``status`` is 'no_change' (nothing new on SUSEP; the marts are rebuilt only
     if the dbt project changed or a table was behind) or 'ingested' (a new dump
     went through bronze → load → dbt build).
+
+    ``accept_changes`` loads files that don't look like the ones before, which
+    are refused otherwise (see ``src/ingestion/guard.py``).
     """
     _configure_logging()
-    log.info("main.start")
+    log.info("main.start", accept_changes=accept_changes)
 
-    raw = run_raw_ingest()
+    raw = run_raw_ingest(accept_changes=accept_changes)
     log.info("main.raw.done", **raw)
     outcome = {"status": raw["status"], "period": raw.get("period", "")}
 
@@ -111,7 +115,7 @@ def run() -> dict[str, str]:
         load = run_bronze_load(bronze_uri)
         log.info("main.load.done", **load)
 
-    tables = refresh_tables()
+    tables = refresh_tables(accept_changes=accept_changes)
     log.info("main.tables.done", loaded=tables.loaded, failed=tables.failed)
 
     if new_dump or tables.loaded or not marts_are_current(_DBT_DIR):
@@ -145,9 +149,16 @@ def _emit_github_output(outcome: dict[str, str]) -> None:
         fh.write(f"period={period}\n")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m src.main")
+    parser.add_argument(
+        "--accept-changes",
+        action="store_true",
+        help="load SUSEP's files even if they changed the history or came smaller",
+    )
+    args = parser.parse_args(argv)
     try:
-        outcome = run()
+        outcome = run(accept_changes=args.accept_changes)
     except Exception as exc:
         sys.stderr.write(f"[main] ERROR: {exc}\n")
         return 1
