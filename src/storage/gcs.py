@@ -4,7 +4,7 @@ Replaces the handful of boto3/S3 calls the pipeline used, now on GCS — the
 single-cloud consolidation (Etapa 2). BigQuery loads parquet straight from
 gs:// (see bq_loader), so this is upload + download + URI parsing only.
 
-Auth is ADC: locally your gcloud creds, in CI the ingest SA key (GCP_SA_KEY).
+Auth is ADC: locally your gcloud creds, in GitHub Actions a borrowed SA (infra/wif.tf).
 """
 
 from __future__ import annotations

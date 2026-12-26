@@ -477,8 +477,8 @@ key required:
 - **`ingest.yml`** — `schedule` on **Mondays, Tuesdays and Thursdays** (12:17
   UTC; GitHub often starts it hours later) + `workflow_dispatch`. SUSEP
   regenerates its file on Mondays, and the other two days are there for when its
-  site is down. Authenticates to GCP with a **JSON key** (`GCP_SA_KEY`, the write
-  SA `susep-ingest`), runs `python -m src.main`
+  site is down. Authenticates to GCP via Workload Identity Federation too, as the
+  write SA `susep-ingest`, which no other workflow can use. Runs `python -m src.main`
   (scrape → cheap pre-check → ingest only on change → `dbt build`). With no new
   dump, `dbt build` still runs if the dbt project changed since the last one, so
   a merged model or seed reaches the marts within days. It e-mails what needs a
@@ -490,9 +490,9 @@ key required:
 - **`ci.yml`** — on push/PR: ruff + mypy + pytest + secret scan (gitleaks).
 - **Required secrets/vars:** secrets `ANTHROPIC_API_KEY` (or
   `CLAUDE_CODE_OAUTH_TOKEN` — bills the subscription, see below),
-  `GCP_WIF_PROVIDER`, `GCP_AGENT_SA` (insights, read-only), `GCP_SA_KEY`
-  (ingestion, write), `BREVO_API_KEY`, `REPORT_EMAIL_FROM`,
-  `REPORT_EMAIL_TO`; variable `GCP_PROJECT_ID`.
+  `GCP_WIF_PROVIDER` (both workflows), `GCP_AGENT_SA` (insights, read-only),
+  `BREVO_API_KEY`, `REPORT_EMAIL_FROM`, `REPORT_EMAIL_TO`; variable
+  `GCP_PROJECT_ID`. There is no service-account key.
 - **Subscription billing (optional):** `claude setup-token` (Pro/Max plan)
   generates a ~1-year OAuth token; saved as the `CLAUDE_CODE_OAUTH_TOKEN`
   secret it **wins** over the API key and agent runs consume the
@@ -574,7 +574,7 @@ integration contract.
   steps log+skip while unset): not secrets, but operator PII kept out of
   the repo.
 - **Single-SA trade-off** — CI keeps the least-privilege split (insights runs
-  as the read-only `bq-agent-readonly` via WIF; ingest as `susep-ingest`).
+  as the read-only `bq-agent-readonly`, ingest as `susep-ingest`, both via WIF).
   On Airflow, both tasks run as the VM's single SA (`airflow-vm@`, ADC from
   the metadata server, no key files; data-side grants live in `infra/`), so
   the insights task technically holds write access it doesn't need. Accepted
@@ -586,7 +586,7 @@ integration contract.
 - The other fact CSVs in the zip (reinsurance, capitalization, private
   pension…); the domain/lookup tables are already ingested.
 - dbt silver/gold layers and dev vs prod separation.
-- Migrating the ingest to WIF (it uses a SA JSON key today) and Slack alerts.
+- Slack alerts.
 
 ## License
 

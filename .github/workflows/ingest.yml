@@ -10,8 +10,9 @@ name: ingest
 # if an edition is due. The pipeline itself e-mails what went wrong, the dbt tests
 # that warn, and the arrival of a new month.
 #
-# Auth is key-based: GCP via a SA JSON key (GCP_SA_KEY) — single-cloud, so no
-# AWS creds. Distinct from the read-only insights workflow (which uses WIF).
+# There is no key to GCP: this workflow borrows the SA that writes, `susep-ingest`,
+# through Workload Identity Federation (infra/wif.tf). That login goes by the name
+# of the workflow, so renaming it takes a change there first.
 
 on:
   schedule:
@@ -29,6 +30,7 @@ on:
 permissions:
   contents: read # checkout only
   actions: write # dispatch insights.yml when the marts are rebuilt
+  id-token: write # WIF auth to GCP
 
 # One ingest at a time — it writes to GCS/BQ and rebuilds the marts. A queued
 # run waits rather than racing a running one.
@@ -48,10 +50,11 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - name: Authenticate to GCP (service-account key)
+      - name: Authenticate to GCP via Workload Identity Federation
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: susep-ingest@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
