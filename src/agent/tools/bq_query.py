@@ -13,6 +13,9 @@ As defense in depth we also require a single ``SELECT``/``WITH`` statement and
 reject constructs a read-only role does NOT stop on its own — ``EXPORT DATA``
 (needs only ``storage.objects.create``) and ``EXECUTE IMMEDIATE`` (dynamic SQL).
 That guard is a shape check on comment/literal-blanked SQL, not a full parser.
+
+A third check is about the answer, not the cost: ``fct_indicadores`` holds the
+whole market once per cut and window, so a query has to say which one it wants.
 """
 
 from __future__ import annotations
@@ -32,7 +35,11 @@ _GIB = 1024**3
 DEFAULT_MAX_BYTES = 1 * _GIB
 
 
-class QueryTooExpensiveError(RuntimeError):
+class RejectedQueryError(RuntimeError):
+    """A query turned down before it runs. The message says what to change."""
+
+
+class QueryTooExpensiveError(RejectedQueryError):
     """Raised when the dry-run estimate exceeds the byte cap."""
 
     def __init__(self, estimated_bytes: int, max_bytes: int) -> None:
@@ -64,18 +71,22 @@ _FORBIDDEN_KW = re.compile(
 )
 
 
-class NonReadOnlyQueryError(RuntimeError):
+class NonReadOnlyQueryError(RejectedQueryError):
     """Raised when a query isn't a single read-only SELECT/WITH statement."""
+
+
+def _code(sql: str) -> str:
+    """``sql`` with comments and string literals blanked out."""
+    s = _COMMENT_BLOCK.sub(" ", sql)
+    s = _COMMENT_LINE.sub(" ", s)
+    s = _STR_SINGLE.sub("''", s)
+    return _STR_DOUBLE.sub('""', s)
 
 
 def _blanked(sql: str) -> str:
     """Uppercase ``sql`` with comments and string/identifier literals blanked
     out and whitespace collapsed — for the structural guard only, never run."""
-    s = _COMMENT_BLOCK.sub(" ", sql)
-    s = _COMMENT_LINE.sub(" ", s)
-    s = _STR_SINGLE.sub("''", s)
-    s = _STR_DOUBLE.sub('""', s)
-    s = _IDENT_BACKTICK.sub("``", s)
+    s = _IDENT_BACKTICK.sub("``", _code(sql))
     return _WHITESPACE.sub(" ", s).strip().upper()
 
 
@@ -97,6 +108,26 @@ def _assert_read_only(sql: str) -> None:
         )
 
 
+class OpenCutError(RejectedQueryError):
+    """Raised when a query on ``fct_indicadores`` doesn't say which cut or window."""
+
+    def __init__(self, columns: list[str]) -> None:
+        super().__init__(
+            "fct_indicadores holds the whole market once for each recorte and each janela, so "
+            f"this query mixes them. Fix {' and '.join(columns)} too, for example: WHERE recorte "
+            "= 'grupo na linha' AND linha = 'Crédito' AND janela = 12."
+        )
+
+
+def _assert_cut_is_fixed(sql: str) -> None:
+    """Whoever leaves one open adds the same premium up more than once."""
+    names = set(re.findall(r"\w+", _code(sql).lower()))
+    if "fct_indicadores" in names and (
+        missing := [column for column in ("recorte", "janela") if column not in names]
+    ):
+        raise OpenCutError(missing)
+
+
 def _dry_run_bytes(client: bigquery.Client, sql: str) -> int:
     cfg = bigquery.QueryJobConfig(dry_run=True, use_query_cache=False)
     job = client.query(sql, job_config=cfg)
@@ -111,10 +142,11 @@ def run_sql(
 ) -> dict[str, Any]:
     """Run read-only SQL, capped at ``max_bytes`` of data scanned.
 
-    Raises ``QueryTooExpensiveError`` (before executing) if the dry-run estimate is
-    over the cap.
+    Raises a ``RejectedQueryError`` (before executing) if the query isn't read-only,
+    leaves the cut of ``fct_indicadores`` open or, by the dry run, is over the cap.
     """
     _assert_read_only(sql)
+    _assert_cut_is_fixed(sql)
     client = client or get_client()
 
     estimated = _dry_run_bytes(client, sql)

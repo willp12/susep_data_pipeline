@@ -14,7 +14,7 @@ env:
 jobs:
   lint-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20 # usually 2; a slow Ubuntu mirror can take 9 to serve LibreOffice
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -41,7 +41,18 @@ jobs:
       - name: mypy
         run: uv run mypy src evals
 
+      # The PDF of a deck is made by LibreOffice on this same runner image, so the
+      # charts and the fonts are checked here. Caladea stands in for Georgia.
+      - name: Install LibreOffice
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libreoffice-impress fonts-liberation fonts-crosextra-caladea
+
       - name: pytest
+        env:
+          # With the path set, the render test fails instead of being skipped.
+          SOFFICE_PATH: /usr/bin/soffice
         run: uv run pytest
 
   secret-scan:

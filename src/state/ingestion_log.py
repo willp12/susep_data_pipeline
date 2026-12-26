@@ -7,8 +7,8 @@ Owns two operations:
   ``None`` if we've never ingested it. Drives the dedup short-circuit: the
   cheap pre-check compares ``generated_at`` (no download needed), and the
   authoritative check compares ``file_hash`` after download.
-- ``insert_entry(...)`` — append one row describing the outcome of a run
-  ('ingested' | 'no_change' | 'failed').
+- ``insert_entry(...)`` — append one row describing the outcome of a run:
+  'ingested', 'no_change', or 'failed' for a new dump that was refused.
 
 The schema matches ``scripts/bootstrap/03_gcp_bigquery.sh`` — partitioned by
 ``ingestion_date`` (DATE) and clustered by ``file_name`` (STRING).

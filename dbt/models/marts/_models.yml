@@ -1,14 +1,109 @@
 version: 2
 
 models:
+  - name: fct_indicadores
+    description: >
+      The market's indicators, ready to read: premium, growth, share, rank, loss
+      ratio and commission, each next to its value a year before. START HERE; go
+      to fct_seguros only for what isn't in it, such as one insurer or another
+      window. Grain: one row per cut (recorte), window in months (janela) and last
+      month of the window (periodo_ref). EVERY QUERY HAS TO FIX recorte AND
+      janela, because each of them holds the whole premium of the market once
+      more; run_sql refuses a query that doesn't mention both. Rates can't be
+      added up or averaged: take the row of the cut you need. Windows end in 2015
+      or later.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t|%t|%t|%t', recorte, janela, periodo_ref, coalesce(branch_code, linha, segmento), pro_forma_group)"
+    columns:
+      - name: recorte
+        description: >
+          The cut: 'mercado' | 'mercado sem VGBL' | 'segmento' | 'linha' | 'ramo' |
+          'grupo' | 'grupo sem VGBL' | 'grupo no segmento' | 'grupo na linha' |
+          'grupo no ramo'. What a cut adds up is NULL in its rows: 'linha' has no
+          ramo and no group, and 'grupo' has no line.
+        data_tests:
+          - not_null
+      - name: janela
+        description: "Months in the window: 1, 3 or 12."
+      - name: periodo_ref
+        description: "Last month of the window (DATE, first day)."
+      - name: segmento
+        description: "'Danos', 'Pessoas' or 'VGBL', as in fct_seguros. NULL in the cuts of the whole market."
+      - name: linha
+        description: "Line of business, as in fct_seguros. Only in the cuts by line or by ramo."
+      - name: branch_code
+        description: "Ramo code. Only in the cuts by ramo."
+      - name: branch_name
+        description: "Ramo name. Only in the cuts by ramo."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros. Only in the cuts that start with 'grupo'."
+      - name: premio_emitido
+        description: "Written premium in the window (BRL), of both regimes."
+      - name: premio_emitido_ano_antes
+        description: "The same in the window that ended 12 months earlier."
+      - name: crescimento
+        description: >
+          Written premium against that of a year before, as a fraction: 0.05 is
+          +5%. NULL when there was none.
+      - name: posicao
+        description: >
+          Rank by premio_emitido among what competes: groups in the same market,
+          segment, line or ramo; segments, lines and ramos in the market.
+      - name: posicao_ano_antes
+        description: "Rank a year before. NULL for one that had no premium then."
+      - name: participacao
+        description: "Share of premio_emitido among the same rows as posicao, as a fraction."
+      - name: participacao_ano_antes
+        description: "Share a year before."
+      - name: sinistralidade
+        description: >
+          Loss ratio, gross of reinsurance: sinistro_ocorrido / premio_ganho. Both
+          are of the risk regime alone, so it is NULL where earned premium is less
+          than 1% of the premium of the two regimes, as in VGBL.
+      - name: sinistralidade_ano_antes
+        description: "Loss ratio a year before."
+      - name: sinistralidade_liquida
+        description: >
+          Loss ratio net of reinsurance: (sinistro_ocorrido - receita_resseguro) /
+          (premio_ganho - despesa_resseguros). NULL when nothing is left to the
+          insurer.
+      - name: sinistralidade_liquida_ano_antes
+        description: "Net loss ratio a year before."
+      - name: comissao
+        description: >
+          Commission rate: desp_com / (premio_ganho + premio_emitido_cap). The base
+          has both regimes because desp_com does.
+      - name: comissao_ano_antes
+        description: "Commission rate a year before."
+      - name: premio_ganho
+        description: "Earned premium in the window (BRL)."
+      - name: premio_emitido_cap
+        description: "Premium written in the capitalisation regime in the window (BRL)."
+      - name: sinistro_ocorrido
+        description: "Incurred claims in the window (BRL), gross of reinsurance."
+      - name: desp_com
+        description: "Commission in the window (BRL), of both regimes."
+      - name: despesa_resseguros
+        description: "Premium ceded to reinsurers in the window (BRL)."
+      - name: receita_resseguro
+        description: "Claims recovered from reinsurers in the window (BRL)."
+
   - name: fct_seguros
     description: >
-      Curated fact table of SUSEP SES insurance figures — the insights agent's
-      preferred source. Already deduped to the latest ingestion snapshot, so no
+      Curated fact table of SUSEP SES insurance figures, the source of the other
+      marts. Already deduped to the latest ingestion snapshot, so no
       _ingestion_date filtering is needed. Grain: one row per (periodo_ref,
       entity_code, economic_group_code, branch_code). Monetary measures are
-      NUMERIC (BRL), summed at the grain; loss_ratio is pre-computed. Partitioned
-      by month on periodo_ref, clustered by economic_group_code/branch_code.
+      NUMERIC (BRL), summed at the grain; loss_ratio is pre-computed. SUSEP changed
+      its forms in December 2013: a field that only exists on one side of that
+      month is zero on the other. Partitioned by month on periodo_ref, clustered
+      by economic_group_code/branch_code.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t|%t|%t', periodo_ref, entity_code, economic_group_code, branch_code)"
     columns:
       - name: periodo_ref
         description: "Competence month (DATE, first day). Business time axis for trends/MoM/YoY."
@@ -27,39 +122,60 @@ models:
       - name: premio_direto
         description: "Direct written premium (BRL)."
       - name: premio_de_seguros
-        description: "Insurance premium (BRL)."
+        description: >
+          Insurance premium (BRL). Since December 2013 without the capitalisation
+          regime, which moved to premio_emitido_cap.
       - name: premio_retido
-        description: "Retained premium net of reinsurance (BRL)."
+        description: >
+          Retained premium net of reinsurance (BRL). ZERO SINCE DECEMBER 2013: what
+          stays with the insurer now is premio_ganho - despesa_resseguros.
       - name: premio_ganho
-        description: "Earned premium (BRL). Denominator of loss_ratio."
+        description: >
+          Earned premium (BRL). Denominator of loss_ratio. The capitalisation
+          regime (VGBL, life with savings) has none: see premio_emitido_cap.
       - name: sinistro_direto
-        description: "Direct claims (BRL)."
+        description: "Direct claims (BRL). ZERO SINCE DECEMBER 2013: see sinistro_ocorrido."
       - name: sinistro_retido
-        description: "Retained claims net of reinsurance (BRL)."
+        description: >
+          Retained claims net of reinsurance (BRL). ZERO SINCE DECEMBER 2013: what
+          stays with the insurer now is sinistro_ocorrido - receita_resseguro.
       - name: desp_com
-        description: "Commercialisation expense / commissions (BRL)."
+        description: >
+          Commercialisation expense / commissions (BRL), of both regimes. As a
+          rate, divide it by premio_ganho + premio_emitido_cap: over premio_ganho
+          alone, individual life looks almost three times dearer than it is.
       - name: premio_emitido2
         description: "Raw SUSEP issued-premium field (BRL). Kept for traceability; prefer premio_emitido."
       - name: premio_emitido_cap
-        description: "Issued premium, capitalisation (BRL)."
+        description: >
+          Premium written in the capitalisation regime (BRL): VGBL and the life
+          policies that build a reserve. It has no earned premium. Nothing to do
+          with 'títulos de capitalização', which are not in this table. Zero before
+          December 2013.
       - name: despesa_resseguros
-        description: "Reinsurance expense / premium ceded (BRL)."
+        description: "Reinsurance expense / premium ceded (BRL). Zero before December 2013."
       - name: sinistro_ocorrido
-        description: "Incurred claims (BRL). Numerator of loss_ratio."
+        description: >
+          Incurred claims (BRL), gross of reinsurance. Numerator of loss_ratio. Zero
+          before December 2013, when claims were in sinistro_retido.
       - name: receita_resseguro
-        description: "Reinsurance revenue / recoveries (BRL)."
+        description: "Reinsurance revenue / recoveries (BRL). Zero before December 2013."
       - name: sinistros_ocorridos_cap
-        description: "Incurred claims, capitalisation (BRL)."
+        description: "Incurred claims of the capitalisation regime (BRL), not in sinistro_ocorrido."
       - name: recuperacao_sinistros_ocorridos_cap
-        description: "Recovered incurred claims, capitalisation (BRL)."
+        description: "Claims of the capitalisation regime recovered from reinsurers (BRL)."
       - name: rvne
         description: "Risks in force not yet issued (BRL)."
       - name: conveniodpvat
-        description: "DPVAT agreement (BRL)."
+        description: "DPVAT agreement (BRL). From December 2013 to December 2019."
       - name: consorciosefundos
         description: "Consortia and funds (BRL)."
       - name: loss_ratio
-        description: "Pre-computed sinistro_ocorrido / premio_ganho (NULL when earned premium is 0)."
+        description: >
+          Pre-computed sinistro_ocorrido / premio_ganho. NULL when earned premium is
+          less than 1% of the premium of both regimes, or negative, and before
+          December 2013, when incurred claims weren't reported. Never average it:
+          divide the sums.
       - name: _ingestion_date
         description: "Ingestion date of the snapshot this fact was built from (lineage only — already deduped)."
       - name: ramo_group_code
@@ -71,8 +187,8 @@ models:
       - name: premio_emitido
         description: >
           Canonical issued premium = premio_de_seguros + premio_emitido_cap
-          (insurance + capitalisation; COALESCE-summed). Use THIS as 'prêmio
-          emitido', not premio_emitido2.
+          (both regimes; COALESCE-summed). Use THIS as 'prêmio emitido', not
+          premio_emitido2.
       - name: cnseg_segmento
         description: >
           CNSeg segment (Danos e Responsabilidades, Coberturas de Pessoas,
@@ -82,19 +198,234 @@ models:
         description: "CNSeg level-1 group (e.g. Automóvel, Patrimonial, Transportes), from dim_cnseg."
       - name: cnseg_grupo_2
         description: "CNSeg level-2 group (finer than grupo_1), from dim_cnseg."
+      - name: linha
+        description: >
+          Line of business by the name people use: 15 lines (Automóvel, VGBL,
+          Grandes riscos, Crédito...) and 'Demais linhas' for the rest, from
+          dim_cnseg. Never NULL. Prefer it to the other taxonomies unless you
+          need a finer cut.
+      - name: segmento
+        description: >
+          'Danos', 'Pessoas' or 'VGBL': the lines above in three markets. VGBL is
+          savings, and its size hides the rest of life insurance. Never NULL.
       - name: entity_name
         description: "Insurer name, from dim_entidade."
       - name: economic_group_name
         description: >
-          Economic-group (conglomerate) name, from dim_grupo_economico. Note
-          01225 = 'INDEPENDENTE' (independent insurers) and 99999 = 'OUTROS
-          GRUPOS' — use this name, don't infer from the code.
+          Economic-group (conglomerate) name as SUSEP files it, from
+          dim_grupo_economico. 01225 = 'INDEPENDENTE' and 99999 = 'OUTROS
+          GRUPOS' are residual buckets with dozens of unrelated insurers, never
+          a competitor. It does not follow every merger: to rank or compare
+          groups over time use pro_forma_group.
+      - name: pro_forma_group
+        description: >
+          Group that holds the insurer's book today, applied to the whole
+          history (e.g. 'Caixa' = Caixa Vida e Previdência + XS2 + XS3 + Caixa
+          Seguradora). USE THIS to rank groups and to compare them over time, so
+          a merger is not read as growth. Never NULL. What it does not cover is
+          in dim_evento_carteira with in_pro_forma = false.
+        data_tests:
+          - not_null
+
+  - name: fct_pulso
+    description: >
+      The market's vital signs: loss ratio, commission and growth of each line of
+      business, month by month, against what is normal for that line. Grain: one
+      row per (linha, indicador, periodo_ref). The rates are those of
+      fct_indicadores in windows of 3 months. A line has rows once it has 24
+      earlier windows to compare with, and VGBL has no sinistralidade.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "concat(linha, indicador, cast(periodo_ref as string))"
+    columns:
+      - name: linha
+        description: "Line of business, as in fct_seguros."
+      - name: indicador
+        description: "'sinistralidade' | 'comissao' | 'crescimento', as in fct_indicadores."
+      - name: periodo_ref
+        description: "Last of the 3 months (DATE, first day)."
+      - name: valor
+        description: "The rate as a fraction: 0.515 is 51.5%, and a growth of 0.05 is +5%."
+      - name: normal
+        description: "Median of the 36 windows of 3 months that end 3 to 38 months earlier."
+      - name: desvios
+        description: "Distance from normal, in robust standard deviations (1.4826 x the MAD)."
+      - name: impacto
+        description: >
+          Distance from normal in BRL over the 3 months: claims, commission or
+          premium above what normal would give, or below it when negative.
+      - name: alerta
+        description: "true when it is 3 deviations or more, and R$ 200 million or more, from normal."
+      - name: meses_em_alerta
+        description: "Months in a row in alert, up to this one. 0 = not in alert."
+      - name: principal_grupo
+        description: "Pro forma group with the largest share of impacto."
+      - name: parte_do_grupo
+        description: "That share. Above 1 when other groups pull the other way."
+
+  - name: fct_uf
+    description: >
+      Direct premium and claims by state, month by month since 2014. Grain: one
+      row per (periodo_ref, uf, branch_code, entity_code). It is the state each
+      insurer declares: SUSEP doesn't say by which rule, and a few file nearly
+      everything in one state (less than 2% of the premium). Take shares inside
+      this table. It has no earned premium, so claims over premium is not the loss
+      ratio: call it "sinistros sobre prêmio", and use 12 months.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t|%t|%t', periodo_ref, uf, branch_code, entity_code)"
+    columns:
+      - name: periodo_ref
+        description: "Competence month (DATE, first day)."
+      - name: uf
+        description: "State, two letters."
+      - name: regiao
+        description: "'Norte', 'Nordeste', 'Centro-Oeste', 'Sudeste' or 'Sul'."
+        data_tests:
+          - not_null
+      - name: segmento
+        description: "As in fct_seguros."
+      - name: linha
+        description: "As in fct_seguros."
+      - name: branch_code
+        description: "Ramo code."
+      - name: branch_name
+        description: "Ramo name."
+      - name: entity_code
+        description: "SUSEP insurer code."
+      - name: entity_name
+        description: "Insurer name."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros."
+      - name: premio
+        description: >
+          Direct premium (BRL) of both regimes: premio_direto + premio_emitido_cap
+          of fct_seguros. In the whole market it is within 1% of premio_emitido;
+          insurer by insurer, coinsurance sets them apart.
+      - name: sinistro
+        description: >
+          Direct claims (BRL), before coinsurance and reinsurance. A year of the
+          market is up to 6% away from sinistro_ocorrido.
+
+  - name: fct_solvencia
+    description: >
+      Capital of each insurer against the regulatory minimum, at the end of each
+      month since December 2016. Grain: one row per (periodo_ref, entity_code), of
+      insurers with premium in the last 12 months. The rule (Resolução CNSP
+      432/2021) asks for pla >= cmr of each company, not of its group. A gap of up
+      to half of cmr calls for a plan when it lasts three months, or is there in
+      June or December, and a larger one for intervention. It is not insolvency:
+      say the month, the ratio and for how long. They are balances: never add
+      months up.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t', periodo_ref, entity_code)"
+    columns:
+      - name: periodo_ref
+        description: "Month (DATE, first day). The amounts are those of its end."
+      - name: entity_code
+        description: "SUSEP insurer code."
+      - name: entity_name
+        description: "Insurer name."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros."
+      - name: premio_12m
+        description: "premio_emitido of the last 12 months (BRL), to tell how much business is behind the ratio."
+      - name: pla
+        description: "Patrimônio líquido ajustado (BRL): equity after the adjustments of the rule."
+      - name: cmr
+        description: "Capital mínimo requerido (BRL): the larger of a fixed base and the capital for the risks taken."
+      - name: folga
+        description: "pla - cmr (BRL). Negative below the minimum."
+      - name: cobertura
+        description: "pla / cmr: 1.84 is 84% above the minimum. For several insurers, divide the sums."
+
+  - name: fct_provisoes
+    description: >
+      Technical provisions, what insurers set aside for what they already owe, at
+      the end of each month since 2014. Grain: one row per (periodo_ref,
+      branch_code, entity_code). They are balances: compare one month with
+      another, never add months up. VGBL is more than 80% of the total, so look at
+      one part, or leave it out.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t|%t', periodo_ref, branch_code, entity_code)"
+    columns:
+      - name: periodo_ref
+        description: "Month (DATE, first day). The amounts are those of its end."
+      - name: segmento
+        description: "As in fct_seguros."
+      - name: linha
+        description: "As in fct_seguros."
+      - name: branch_code
+        description: "Ramo code."
+      - name: branch_name
+        description: "Ramo name."
+      - name: entity_code
+        description: "SUSEP insurer code."
+      - name: entity_name
+        description: "Insurer name."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros."
+      - name: provisao_total
+        description: "Sum of the four parts below (BRL), gross of reinsurance."
+      - name: provisao_premios
+        description: "Premium of the cover still to be given (BRL): PPNG, with the risks in force not yet issued."
+      - name: provisao_sinistros
+        description: "Claims that happened and weren't paid yet (BRL): the ones reported (PSL) and an estimate of the others (IBNR)."
+      - name: provisao_beneficios
+        description: "What VGBL and life with savings owe their clients (BRL): PMBAC and PMBC."
+      - name: outras_provisoes
+        description: "Expenses of claims and benefits (PDR), shortfall of the other provisions (PCC) and the rest (BRL)."
+      - name: recuperavel_resseguro
+        description: "Part of provisao_sinistros to be recovered from reinsurers (BRL). Not deducted from it."
+
+  - name: fct_vgbl
+    description: >
+      The money of VGBL by insurer and month, since 2014: what clients put in, what
+      they take out, what moves between companies and what is there at the end.
+      Grain: one row per (periodo_ref, entity_code), up to the last month that all
+      of its sources have. VGBL only: PGBL is a pension plan, not insurance.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format('%t|%t', periodo_ref, entity_code)"
+    columns:
+      - name: periodo_ref
+        description: "Month (DATE, first day)."
+      - name: entity_code
+        description: "SUSEP insurer code."
+      - name: entity_name
+        description: "Insurer name."
+      - name: pro_forma_group
+        description: "Group, pro forma, as in fct_seguros."
+      - name: aportes
+        description: "Contributions (BRL): premio_emitido of the line VGBL."
+      - name: resgates
+        description: "Withdrawals (BRL): total, partial and scheduled. Transfers to other companies are not in it."
+      - name: captacao_liquida
+        description: "aportes - resgates (BRL). For one insurer, look at the transfers too."
+      - name: portabilidade_recebida
+        description: "Savings that clients brought from other companies (BRL)."
+      - name: portabilidade_cedida
+        description: "Savings that clients took to other companies (BRL). In the whole market the two nearly cancel out."
+      - name: saldo
+        description: >
+          Balance of the funds at the end of the month (BRL): never add months up.
+          What changes in it beyond captacao_liquida and the transfers is yield.
 
   - name: dim_ramo
     description: "Ramo (line of business) code → name. Static lookup."
     columns:
       - name: branch_code
         description: "Ramo code (4 digits). Joins fct_seguros.branch_code."
+        data_tests:
+          - unique
+          - not_null
       - name: branch_name
         description: "Official ramo name from SUSEP (Ses_ramos)."
 
@@ -103,16 +434,64 @@ models:
     columns:
       - name: ramo_group_code
         description: "2-digit line-of-business group code. Joins LEFT(branch_code, 2)."
+        data_tests:
+          - unique
+          - not_null
       - name: ramo_group_name
         description: "Group name, e.g. '01 - Patrimonial' (Ses_gruposramos)."
 
   - name: dim_entidade
-    description: "Insurer (entity) code → name. Static lookup."
+    description: "Insurer (entity) code → name and pro forma group. One row per insurer."
     columns:
       - name: entity_code
         description: "SUSEP insurer code. Joins fct_seguros.entity_code."
+        data_tests:
+          - unique
+          - not_null
       - name: entity_name
-        description: "Insurer name (Ses_cias)."
+        description: "Insurer name (Ses_cias, or the grupos_pro_forma seed when the lookup is behind)."
+      - name: pro_forma_group
+        description: >
+          Group that holds the insurer's book today: the grupos_pro_forma seed,
+          else SUSEP's most recent economic group (unless it is a residual
+          bucket), else the insurer's own name.
+
+  - name: dim_evento_carteira
+    description: >
+      Events that break the comparison between periods: mergers, acquisitions,
+      books that change hands, lines of business that change code. Check it
+      before explaining a jump or a drop of an insurer, a group or a line.
+    columns:
+      - name: event_month
+        description: "Month from which the figures change (DATE, first day)."
+      - name: event_type
+        description: >
+          incorporacao | aquisicao | migracao_carteira | reclassificacao_ramo |
+          anunciado (announced, not completed: no effect on the figures yet).
+      - name: entity_code
+        description: "Insurer the book leaves or that is acquired. NULL when the event is market-wide."
+      - name: entity_name
+        description: "Name of that insurer."
+      - name: pro_forma_group
+        description: "Its pro forma group."
+      - name: counterparty_code
+        description: "Insurer that receives the book or acquires. NULL when there is none."
+      - name: counterparty_name
+        description: "Name of the counterparty."
+      - name: counterparty_group
+        description: "Pro forma group of the counterparty."
+      - name: branch_codes
+        description: "Lines of business affected, separated by ';'. NULL = all."
+      - name: in_pro_forma
+        description: >
+          true = pro_forma_group already neutralises the event; false = the
+          reader still has to handle it (add the codes up, or caveat the claim).
+      - name: description
+        description: "What happened, in Portuguese."
+      - name: evidence
+        description: "How we know: SUSEP's own figures, a filing or the press."
+      - name: source_url
+        description: "Public source, when there is one."
 
   - name: dim_grupo_economico
     description: >
@@ -121,6 +500,9 @@ models:
     columns:
       - name: economic_group_code
         description: "Conglomerate code. Joins fct_seguros.economic_group_code."
+        data_tests:
+          - unique
+          - not_null
       - name: economic_group_name
         description: "Most recent economic-group name (Ses_grupos_economicos)."
 
@@ -141,3 +523,7 @@ models:
         description: "CNSeg level-1 group."
       - name: cnseg_grupo_2
         description: "CNSeg level-2 group."
+      - name: linha
+        description: "Line of business as the reports name it: 15 lines and 'Demais linhas'."
+      - name: segmento
+        description: "'Danos', 'Pessoas' or 'VGBL', from the line."

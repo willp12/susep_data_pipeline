@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 import src.ingestion.downloader as dl
+from src.ingestion.guard import SuspiciousDumpError
 from src.ingestion.scraper import LatestZipInfo
 from src.state.ingestion_log import IngestedMetadata
 
@@ -28,7 +29,7 @@ def _info(generated_at: str = "10/03/2026 08:00:00", period: str = "202602") -> 
 @pytest.fixture
 def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Patch every side-effecting boundary; record calls."""
-    calls: dict[str, Any] = {"downloaded": False, "uploaded": False, "entries": []}
+    calls: dict[str, Any] = {"downloaded": False, "uploaded": False, "entries": [], "changes": []}
 
     monkeypatch.setattr(
         dl,
@@ -43,6 +44,12 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(dl, "stream_download_to_file", fake_download)
     monkeypatch.setattr(dl, "sha256_file", lambda p: calls.get("new_hash", "HASH_NEW"))
+
+    def check(path: Any, *, accept_changes: bool) -> None:
+        if calls["changes"] and not accept_changes:
+            raise SuspiciousDumpError(calls["changes"], "")
+
+    monkeypatch.setattr(dl, "check_dump", check)
     monkeypatch.setattr(
         dl.gcs,
         "upload_file",
@@ -156,6 +163,37 @@ def test_unknown_generated_at_falls_through_to_hash(
     # 'unknown' is normalised to NULL in storage.
     assert harness["entries"][0]["generated_at"] is None
     assert harness["entries"][0]["period"] is None
+
+
+def _new_dump(monkeypatch: pytest.MonkeyPatch, harness: dict[str, Any], change: str) -> None:
+    monkeypatch.setattr(dl, "get_latest_zip_info", lambda: _info(period="202603"))
+    last = IngestedMetadata(file_hash="HASH_OLD", period="202602", generated_at="10/02/2026")
+    monkeypatch.setattr(dl, "get_latest_ingested_metadata", lambda f: last)
+    harness["changes"] = [change]
+
+
+def test_a_suspicious_dump_is_refused_before_the_upload(
+    monkeypatch: pytest.MonkeyPatch, harness: dict[str, Any]
+) -> None:
+    _new_dump(monkeypatch, harness, "202501 is gone")
+
+    with pytest.raises(SuspiciousDumpError, match="202501 is gone"):
+        dl.run_raw_ingest()
+
+    # raw/ feeds the other tables, so nothing of it can be there.
+    assert harness["uploaded"] is False
+    (entry,) = harness["entries"]
+    assert (entry["status"], entry["file_hash"]) == ("failed", "HASH_NEW")
+
+
+def test_a_suspicious_dump_goes_in_when_someone_accepts_it(
+    monkeypatch: pytest.MonkeyPatch, harness: dict[str, Any]
+) -> None:
+    _new_dump(monkeypatch, harness, "202501 is gone")
+
+    assert dl.run_raw_ingest(accept_changes=True)["status"] == "ingested"
+    assert harness["uploaded"] is True
+    assert [entry["status"] for entry in harness["entries"]] == ["ingested"]
 
 
 def test_first_ever_run_downloads(monkeypatch: pytest.MonkeyPatch, harness: dict[str, Any]) -> None:

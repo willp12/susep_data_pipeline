@@ -1,25 +1,34 @@
 name: ingest
 
-# Weekly check for a new SUSEP SES dump, with end-to-end ingestion when one
-# lands. The pipeline is idempotent and cheap to no-op: it scrapes the landing
-# page, skips the ~500 MB download when the generation timestamp is unchanged
-# (Tier-1 pre-check), and only runs bronze → load → dbt build on a real change.
+# Checks SUSEP SES for a new dump, with end-to-end ingestion when one lands. The
+# pipeline is idempotent and cheap to no-op: it scrapes the landing page, skips
+# the ~500 MB download when the generation timestamp is unchanged (Tier-1
+# pre-check), and only runs what is behind: the bronze tables, the load, the dbt
+# build. That is also how it recovers: a run starts from wherever the last stopped.
 #
-# On a new period it triggers the insights workflow (which regenerates and
-# e-mails the report); a short "new period ingested" notice is e-mailed by the
-# pipeline itself. SUSEP refreshes ~monthly, so weekly catches it within days.
+# Whenever it rebuilds the marts it triggers the insights workflow, which decides
+# if an edition is due. The pipeline itself e-mails what went wrong, the dbt tests
+# that warn, and the arrival of a new month.
 #
 # Auth is key-based: GCP via a SA JSON key (GCP_SA_KEY) — single-cloud, so no
 # AWS creds. Distinct from the read-only insights workflow (which uses WIF).
 
 on:
   schedule:
-    - cron: "0 12 * * 1" # Mondays 12:00 UTC ≈ 09:00 BRT
+    # Mondays, after SUSEP regenerates the file (around 04:00 UTC), and again on
+    # Tuesdays and Thursdays: its site goes down for hours or days. Not on the
+    # hour, when GitHub's queue is longest and may drop scheduled runs.
+    - cron: "17 12 * * 1,2,4" # 12:17 UTC ≈ 09:17 BRT
   workflow_dispatch:
+    inputs:
+      accept_changes:
+        description: "Load SUSEP's files even if they changed the history or came smaller"
+        type: boolean
+        default: false
 
 permissions:
   contents: read # checkout only
-  actions: write # dispatch insights.yml on a new period
+  actions: write # dispatch insights.yml when the marts are rebuilt
 
 # One ingest at a time — it writes to GCS/BQ and rebuilds the marts. A queued
 # run waits rather than racing a running one.
@@ -30,7 +39,9 @@ concurrency:
 jobs:
   ingest:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The page may take a quarter of an hour of tries, and the zip three downloads
+    # of 15 minutes each.
+    timeout-minutes: 90
     env:
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       GCP_BQ_LOCATION: US
@@ -58,19 +69,16 @@ jobs:
       - name: Run ingestion (scrape → check → ingest → dbt build)
         id: ingest
         env:
-          # Brevo e-mail for the "new period ingested" notice (skipped if unset).
+          # Brevo e-mail for the notices (skipped if unset).
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
           REPORT_EMAIL_FROM: ${{ secrets.REPORT_EMAIL_FROM }}
-        run: uv run python -m src.main
+        # The input is a boolean, so what goes into the shell is one of two constants.
+        run: uv run python -m src.main ${{ inputs.accept_changes && '--accept-changes' || '' }}
 
-      - name: Trigger the insights report on a new period
-        if: steps.ingest.outputs.status == 'ingested'
+      # Even if the step above failed: a table left behind doesn't hold the report.
+      - name: Ask for the report when the marts were rebuilt
+        if: ${{ !cancelled() && steps.ingest.outputs.rebuilt == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          # Passed via env (not inlined as ${{ }}) and quoted below, so a value
-          # scraped from the SUSEP page can't inject shell code into this step.
-          PERIOD: ${{ steps.ingest.outputs.period }}
-        run: |
-          echo "New period $PERIOD ingested — dispatching insights."
-          gh workflow run insights.yml
+        run: gh workflow run insights.yml

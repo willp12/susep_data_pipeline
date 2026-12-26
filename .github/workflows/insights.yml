@@ -1,13 +1,14 @@
 name: insights
 
 # Weekly SUSEP SES insights agent. Reads BigQuery (read-only SA via WIF),
-# publishes the report + SQL appendix + run log to the GCS reports bucket
-# and e-mails the report for human review. Nothing is committed to the repo.
+# publishes the edition (deck in PowerPoint and PDF, text, SQL, run log) to the
+# GCS reports bucket and e-mails it for human review. Nothing is committed to
+# the repo.
 #
-# Weekly (not daily) on purpose: the SUSEP dump refreshes ~monthly, so a daily
-# report mostly re-analyzed unchanged marts. Scheduled ~2h after the Monday
-# ingest so a fresh period (when there is one) is already in the marts; on a
-# new period the ingest workflow also dispatches this one directly.
+# The run decides what is due (src/story/edition.py): SUSEP publishes about once
+# a month, so a new month gets a full deck and the other Mondays a short edition.
+# When it rebuilds the marts the ingest workflow dispatches this one directly; the
+# cron, ~2h later, then finds that week's edition already out and stops.
 #
 # Decoupled from the ingestion pipeline on purpose: it assumes the marts
 # (susep_ses_marts.fct_seguros) are already built. Test via "Run workflow"
@@ -15,8 +16,16 @@ name: insights
 
 on:
   schedule:
-    - cron: "0 14 * * 1" # Mondays 14:00 UTC ≈ 11:00 BRT (~2h after ingest.yml)
+    # Mondays, ~2h after ingest.yml. If that one failed, the edition goes out on
+    # the data there is and says when SUSEP was last checked.
+    - cron: "47 14 * * 1" # 14:47 UTC ≈ 11:47 BRT
   workflow_dispatch:
+    inputs:
+      edition:
+        description: Edition to write, even if this week's already went out
+        type: choice
+        options: [due, completa, curta]
+        default: due
 
 permissions:
   contents: read # checkout only — reports no longer enter the repo
@@ -26,14 +35,17 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
-# No concurrency guard on purpose: each dispatch should run to completion and
-# produce its own report (stems are reserved against the GCS manifest; reruns
-# get a _2/_3 suffix, nothing is overwritten).
+# One run at a time: the bucket's manifest says what is due, so a second run has
+# to wait for the first one to publish. Runs are never cancelled midway, and a
+# rerun gets a _2/_3 suffix: nothing is overwritten.
+concurrency:
+  group: insights
+  cancel-in-progress: false
 
 jobs:
   generate-report:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     env:
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       GCP_BQ_LOCATION: US
@@ -64,35 +76,44 @@ jobs:
       - name: Install dependencies
         run: uv sync --group agent
 
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "24"
-
-      - name: Install Claude Code CLI (required by the Agent SDK)
-        run: npm install -g @anthropic-ai/claude-code@2.1.201 # pin; bump periodically
-
+      # No Node and no npm: the Agent SDK runs the native Claude Code CLI that
+      # ships inside its wheel, so uv.lock is what pins the CLI version.
       - name: Build dbt glossary (manifest.json)
         run: uv run dbt parse --project-dir dbt --profiles-dir dbt
 
-      - name: Run insights agent (publishes to GCS + e-mails the report)
+      # Turns the deck into a PDF. The fonts stand in for Arial and Georgia.
+      - name: Install LibreOffice
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libreoffice-impress fonts-liberation fonts-crosextra-caladea
+
+      - name: Run insights agent (publishes to GCS + e-mails the edition)
         env:
+          EDITION: ${{ inputs.edition }} # empty on the cron
           # Subscription auth (claude setup-token, Pro/Max): when the token
           # secret is set it wins over the API key and the run bills the
           # Claude subscription instead of API credits. The API key stays as
           # fallback while the token secret is absent (empty = ignored).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          # Weekly cadence buys a stronger model: Opus (~1.67x Sonnet pricing,
-          # ~US$1/run) at ~4 runs/month is ~4x cheaper than daily Sonnet was.
-          # CI-only override — the local default stays sonnet/0.75 for cheap
-          # test runs (see src/config.py).
-          AGENT_MODEL: opus
-          AGENT_MAX_BUDGET_USD: "1.25"
+          # Weekly cadence buys a stronger model. The full ID (not the "opus"
+          # alias) keeps an SDK bump from changing the model on its own.
+          # CI-only override: the local default stays sonnet/1.50 for cheap
+          # test runs (see src/config.py). The cap is for writing a full deck;
+          # its review may cost half as much again, and a short edition gets
+          # half of both.
+          AGENT_MODEL: claude-opus-5-6
+          AGENT_EFFORT: high
+          AGENT_MAX_BUDGET_USD: "3.00"
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
           REPORT_EMAIL_FROM: ${{ secrets.REPORT_EMAIL_FROM }}
-        run: uv run python -m src.agent.main
+        run: |
+          case "$EDITION" in
+            completa | curta) uv run python -m src.agent.main --edition "$EDITION" ;;
+            *) uv run python -m src.agent.main ;;
+          esac
 
       # Salvage net: if the run produced local scratch files (it always does)
       # they're kept as a workflow artifact for 7 days, so even a failed

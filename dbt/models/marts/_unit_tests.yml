@@ -9,6 +9,10 @@ version: 2
 # - Fixture types come from introspecting the real relations: periodo_ref and
 #   _ingestion_date are DATE ('YYYY-MM-DD' strings), measures are NUMERIC,
 #   codes are STRING.
+# - Inputs whose columns are newer (dim_entidade, dim_cnseg, fct_seguros,
+#   fct_indicadores, two seeds and the staging of the files beyond ses_seguros)
+#   use `format: sql`, which needs no introspection, so these tests also run
+#   against a warehouse that doesn't have the new columns or tables yet.
 
 unit_tests:
   # ---------------------------------------------------------------- fct_seguros
@@ -30,9 +34,11 @@ unit_tests:
       - input: ref('dim_grupo_ramo')
         rows: []
       - input: ref('dim_cnseg')
-        rows: []
+        format: sql
+        fixture: dim_cnseg_vazia
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
@@ -57,9 +63,11 @@ unit_tests:
       - input: ref('dim_grupo_ramo')
         rows: []
       - input: ref('dim_cnseg')
-        rows: []
+        format: sql
+        fixture: dim_cnseg_vazia
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
@@ -85,9 +93,11 @@ unit_tests:
       - input: ref('dim_grupo_ramo')
         rows: []
       - input: ref('dim_cnseg')
-        rows: []
+        format: sql
+        fixture: dim_cnseg_vazia
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
@@ -97,33 +107,47 @@ unit_tests:
         - {entity_code: "E2", premio_de_seguros: null, premio_emitido: 40}
         - {entity_code: "E4", premio_de_seguros: null, premio_emitido: 0}
 
-  - name: fct_loss_ratio_null_on_zero_or_null_premium
+  - name: fct_loss_ratio_only_with_earned_premium
     description: >
-      loss_ratio = safe_divide(sum(sinistro_ocorrido), sum(premio_ganho)):
-      NULL on division by zero and on NULL premium — never an error, never an
-      infinity. Documented contract ("NULL when earned premium is 0").
+      loss_ratio is NULL where it would mean nothing: no earned premium (E1, E2),
+      negative earned premium after a reversal (E4), and earned premium under 1%
+      of the premium of both regimes, which is what stray entries in VGBL look
+      like (E5; at 2%, E6 has one). SUSEP has reported incurred claims only since
+      December 2013: the zero of November isn't a loss ratio of 0%.
     model: fct_seguros
     given:
       - input: ref('stg_ses_seguros')
         rows:
-          - {periodo_ref: "2025-01-01", entity_code: "E3", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 50, premio_ganho: 200, _ingestion_date: "2025-09-01"}
-          - {periodo_ref: "2025-01-01", entity_code: "E1", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 50, premio_ganho: 0, _ingestion_date: "2025-09-01"}
-          - {periodo_ref: "2025-01-01", entity_code: "E2", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 50, premio_ganho: null, _ingestion_date: "2025-09-01"}
+          - {periodo_ref: "2025-01-01", entity_code: "E3", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 50, premio_ganho: 200, premio_emitido_cap: 0, _ingestion_date: "2025-09-01"}
+          - {periodo_ref: "2025-01-01", entity_code: "E1", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 50, premio_ganho: 0, premio_emitido_cap: 0, _ingestion_date: "2025-09-01"}
+          - {periodo_ref: "2025-01-01", entity_code: "E2", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 50, premio_ganho: null, premio_emitido_cap: null, _ingestion_date: "2025-09-01"}
+          - {periodo_ref: "2025-01-01", entity_code: "E4", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 50, premio_ganho: -200, premio_emitido_cap: 0, _ingestion_date: "2025-09-01"}
+          - {periodo_ref: "2025-01-01", entity_code: "E5", economic_group_code: "G1", branch_code: "1392", sinistro_ocorrido: 5, premio_ganho: 5, premio_emitido_cap: 995, _ingestion_date: "2025-09-01"}
+          - {periodo_ref: "2025-01-01", entity_code: "E6", economic_group_code: "G1", branch_code: "1391", sinistro_ocorrido: 5, premio_ganho: 20, premio_emitido_cap: 980, _ingestion_date: "2025-09-01"}
+          - {periodo_ref: "2013-12-01", entity_code: "E3", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 80, premio_ganho: 200, premio_emitido_cap: 0, _ingestion_date: "2025-09-01"}
+          - {periodo_ref: "2013-11-01", entity_code: "E3", economic_group_code: "G1", branch_code: "0111", sinistro_ocorrido: 0, premio_ganho: 200, premio_emitido_cap: 0, _ingestion_date: "2025-09-01"}
       - input: ref('dim_ramo')
         rows: []
       - input: ref('dim_grupo_ramo')
         rows: []
       - input: ref('dim_cnseg')
-        rows: []
+        format: sql
+        fixture: dim_cnseg_vazia
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
       rows:
-        - {entity_code: "E3", loss_ratio: 0.25}
-        - {entity_code: "E1", loss_ratio: null}
-        - {entity_code: "E2", loss_ratio: null}
+        - {periodo_ref: "2025-01-01", entity_code: "E3", loss_ratio: 0.25}
+        - {periodo_ref: "2025-01-01", entity_code: "E1", loss_ratio: null}
+        - {periodo_ref: "2025-01-01", entity_code: "E2", loss_ratio: null}
+        - {periodo_ref: "2025-01-01", entity_code: "E4", loss_ratio: null}
+        - {periodo_ref: "2025-01-01", entity_code: "E5", loss_ratio: null}
+        - {periodo_ref: "2025-01-01", entity_code: "E6", loss_ratio: 0.25}
+        - {periodo_ref: "2013-12-01", entity_code: "E3", loss_ratio: 0.4}
+        - {periodo_ref: "2013-11-01", entity_code: "E3", loss_ratio: null}
 
   - name: fct_enriches_names_from_all_dims
     description: >
@@ -142,24 +166,31 @@ unit_tests:
         rows:
           - {ramo_group_code: "01", ramo_group_name: "Patrimonial"}
       - input: ref('dim_cnseg')
-        rows:
-          - {branch_code: "0114", cnseg_segmento: "Danos e Responsabilidades", cnseg_grupo_1: "Rural", cnseg_grupo_2: "Penhor Rural"}
+        format: sql
+        rows: |
+          select '0114' as branch_code, 'Danos e Responsabilidades' as cnseg_segmento,
+                 'Rural' as cnseg_grupo_1, 'Penhor Rural' as cnseg_grupo_2, 'Rural' as linha,
+                 'Danos' as segmento
       - input: ref('dim_entidade')
-        rows:
-          - {entity_code: "E1", entity_name: "Seguradora Exemplo"}
+        format: sql
+        rows: |
+          select 'E1' as entity_code, 'Seguradora Exemplo' as entity_name, 'Grupo Pro Forma' as pro_forma_group
       - input: ref('dim_grupo_economico')
         rows:
           - {economic_group_code: "G1", economic_group_name: "Grupo Exemplo"}
     expect:
       rows:
-        - {branch_code: "0114", ramo_group_code: "01", branch_name: "Penhor Rural", ramo_group_name: "Patrimonial", cnseg_segmento: "Danos e Responsabilidades", cnseg_grupo_1: "Rural", cnseg_grupo_2: "Penhor Rural", entity_name: "Seguradora Exemplo", economic_group_name: "Grupo Exemplo"}
+        - {branch_code: "0114", ramo_group_code: "01", branch_name: "Penhor Rural", ramo_group_name: "Patrimonial", cnseg_segmento: "Danos e Responsabilidades", cnseg_grupo_1: "Rural", cnseg_grupo_2: "Penhor Rural", linha: "Rural", segmento: "Danos", entity_name: "Seguradora Exemplo", economic_group_name: "Grupo Exemplo", pro_forma_group: "Grupo Pro Forma"}
 
   - name: fct_unmatched_dim_codes_yield_null_names
     description: >
-      There are deliberately no coalesce fallbacks on the five left joins:
-      codes unknown to the dims come out with NULL names. Each dim is given a
-      real (non-matching) row, which is stronger than an empty fixture — the
-      joins execute and still miss.
+      There are deliberately no coalesce fallbacks for the names on the five
+      left joins: codes unknown to the dims come out with NULL names. The
+      exceptions are pro_forma_group, which falls back to the insurer's code,
+      linha, to 'Demais linhas', and segmento, to 'Danos', so that no premium
+      drops out of a ranking by group or by line. Each dim is given a real
+      (non-matching) row, which is stronger than an empty fixture — the joins
+      execute and still miss.
     model: fct_seguros
     given:
       - input: ref('stg_ses_seguros')
@@ -172,17 +203,21 @@ unit_tests:
         rows:
           - {ramo_group_code: "01", ramo_group_name: "Patrimonial"}
       - input: ref('dim_cnseg')
-        rows:
-          - {branch_code: "0114", cnseg_segmento: "Danos e Responsabilidades", cnseg_grupo_1: "Rural", cnseg_grupo_2: "Penhor Rural"}
+        format: sql
+        rows: |
+          select '0114' as branch_code, 'Danos e Responsabilidades' as cnseg_segmento,
+                 'Rural' as cnseg_grupo_1, 'Penhor Rural' as cnseg_grupo_2, 'Rural' as linha,
+                 'Danos' as segmento
       - input: ref('dim_entidade')
-        rows:
-          - {entity_code: "E1", entity_name: "Seguradora Exemplo"}
+        format: sql
+        rows: |
+          select 'E1' as entity_code, 'Seguradora Exemplo' as entity_name, 'Grupo Pro Forma' as pro_forma_group
       - input: ref('dim_grupo_economico')
         rows:
           - {economic_group_code: "G1", economic_group_name: "Grupo Exemplo"}
     expect:
       rows:
-        - {branch_code: "9999", ramo_group_code: "99", branch_name: null, ramo_group_name: null, cnseg_segmento: null, entity_name: null, economic_group_name: null}
+        - {branch_code: "9999", ramo_group_code: "99", branch_name: null, ramo_group_name: null, cnseg_segmento: null, linha: "Demais linhas", segmento: "Danos", entity_name: null, economic_group_name: null, pro_forma_group: "E9"}
 
   - name: fct_branch_code_not_lpadded_for_cnseg_join
     description: >
@@ -203,15 +238,508 @@ unit_tests:
         rows:
           - {ramo_group_code: "98", ramo_group_name: "Grupo 98"}
       - input: ref('dim_cnseg')
-        rows:
-          - {branch_code: "0980", cnseg_segmento: "Danos e Responsabilidades"}
+        format: sql
+        rows: |
+          select '0980' as branch_code, 'Danos e Responsabilidades' as cnseg_segmento,
+                 'Rural' as cnseg_grupo_1, 'Penhor Rural' as cnseg_grupo_2, 'Rural' as linha,
+                 'Danos' as segmento
       - input: ref('dim_entidade')
-        rows: []
+        format: sql
+        fixture: dim_entidade_vazia
       - input: ref('dim_grupo_economico')
         rows: []
     expect:
       rows:
         - {branch_code: "980", ramo_group_code: "98", branch_name: "Ramo Legado 980", ramo_group_name: "Grupo 98", cnseg_segmento: null}
+
+  # ------------------------------------------------------------ fct_indicadores
+  - name: indicadores_cut_the_market_every_way
+    description: >
+      One month. Each cut keeps some columns apart and adds up the rest. Share
+      and rank compare what competes: groups inside their market, segment, line
+      or ramo; segments, lines and ramos inside the market.
+    model: fct_indicadores
+    overrides:
+      vars:
+        indicadores_desde: "2025-01-01"
+        indicadores_janelas: [1]
+    given:
+      - input: ref('fct_seguros')
+        format: sql
+        rows: |
+          select
+              date '2026-01-01' as periodo_ref,
+              segmento, linha, branch_code, linha as branch_name, pro_forma_group,
+              cast(premio as numeric) as premio_emitido,
+              numeric '0' as premio_ganho,
+              numeric '0' as premio_emitido_cap,
+              numeric '0' as sinistro_ocorrido,
+              numeric '0' as desp_com,
+              numeric '0' as despesa_resseguros,
+              numeric '0' as receita_resseguro
+          from unnest([
+              struct('Danos' as segmento, 'Automóvel' as linha, '0531' as branch_code,
+                     'A' as pro_forma_group, 300 as premio),
+              ('Danos', 'Automóvel', '0531', 'B', 100),
+              ('Danos', 'Automóvel', '0553', 'A', 100),
+              ('Danos', 'Rural', '1198', 'B', 1500),
+              ('VGBL', 'VGBL', '1392', 'B', 3000)
+          ])
+    expect:
+      rows:
+        - {recorte: "mercado", segmento: null, linha: null, branch_code: null, pro_forma_group: null, premio_emitido: 5000, participacao: 1, posicao: 1}
+        - {recorte: "mercado sem VGBL", segmento: null, linha: null, branch_code: null, pro_forma_group: null, premio_emitido: 2000, participacao: 1, posicao: 1}
+        - {recorte: "segmento", segmento: "Danos", linha: null, branch_code: null, pro_forma_group: null, premio_emitido: 2000, participacao: 0.4, posicao: 2}
+        - {recorte: "segmento", segmento: "VGBL", linha: null, branch_code: null, pro_forma_group: null, premio_emitido: 3000, participacao: 0.6, posicao: 1}
+        - {recorte: "linha", segmento: "Danos", linha: "Automóvel", branch_code: null, pro_forma_group: null, premio_emitido: 500, participacao: 0.1, posicao: 3}
+        - {recorte: "linha", segmento: "Danos", linha: "Rural", branch_code: null, pro_forma_group: null, premio_emitido: 1500, participacao: 0.3, posicao: 2}
+        - {recorte: "linha", segmento: "VGBL", linha: "VGBL", branch_code: null, pro_forma_group: null, premio_emitido: 3000, participacao: 0.6, posicao: 1}
+        - {recorte: "ramo", segmento: "Danos", linha: "Automóvel", branch_code: "0531", pro_forma_group: null, premio_emitido: 400, participacao: 0.08, posicao: 3}
+        - {recorte: "ramo", segmento: "Danos", linha: "Automóvel", branch_code: "0553", pro_forma_group: null, premio_emitido: 100, participacao: 0.02, posicao: 4}
+        - {recorte: "ramo", segmento: "Danos", linha: "Rural", branch_code: "1198", pro_forma_group: null, premio_emitido: 1500, participacao: 0.3, posicao: 2}
+        - {recorte: "ramo", segmento: "VGBL", linha: "VGBL", branch_code: "1392", pro_forma_group: null, premio_emitido: 3000, participacao: 0.6, posicao: 1}
+        - {recorte: "grupo", segmento: null, linha: null, branch_code: null, pro_forma_group: "A", premio_emitido: 400, participacao: 0.08, posicao: 2}
+        - {recorte: "grupo", segmento: null, linha: null, branch_code: null, pro_forma_group: "B", premio_emitido: 4600, participacao: 0.92, posicao: 1}
+        - {recorte: "grupo sem VGBL", segmento: null, linha: null, branch_code: null, pro_forma_group: "A", premio_emitido: 400, participacao: 0.2, posicao: 2}
+        - {recorte: "grupo sem VGBL", segmento: null, linha: null, branch_code: null, pro_forma_group: "B", premio_emitido: 1600, participacao: 0.8, posicao: 1}
+        - {recorte: "grupo no segmento", segmento: "Danos", linha: null, branch_code: null, pro_forma_group: "A", premio_emitido: 400, participacao: 0.2, posicao: 2}
+        - {recorte: "grupo no segmento", segmento: "Danos", linha: null, branch_code: null, pro_forma_group: "B", premio_emitido: 1600, participacao: 0.8, posicao: 1}
+        - {recorte: "grupo no segmento", segmento: "VGBL", linha: null, branch_code: null, pro_forma_group: "B", premio_emitido: 3000, participacao: 1, posicao: 1}
+        - {recorte: "grupo na linha", segmento: "Danos", linha: "Automóvel", branch_code: null, pro_forma_group: "A", premio_emitido: 400, participacao: 0.8, posicao: 1}
+        - {recorte: "grupo na linha", segmento: "Danos", linha: "Automóvel", branch_code: null, pro_forma_group: "B", premio_emitido: 100, participacao: 0.2, posicao: 2}
+        - {recorte: "grupo na linha", segmento: "Danos", linha: "Rural", branch_code: null, pro_forma_group: "B", premio_emitido: 1500, participacao: 1, posicao: 1}
+        - {recorte: "grupo na linha", segmento: "VGBL", linha: "VGBL", branch_code: null, pro_forma_group: "B", premio_emitido: 3000, participacao: 1, posicao: 1}
+        - {recorte: "grupo no ramo", segmento: "Danos", linha: "Automóvel", branch_code: "0531", pro_forma_group: "A", premio_emitido: 300, participacao: 0.75, posicao: 1}
+        - {recorte: "grupo no ramo", segmento: "Danos", linha: "Automóvel", branch_code: "0531", pro_forma_group: "B", premio_emitido: 100, participacao: 0.25, posicao: 2}
+        - {recorte: "grupo no ramo", segmento: "Danos", linha: "Automóvel", branch_code: "0553", pro_forma_group: "A", premio_emitido: 100, participacao: 1, posicao: 1}
+        - {recorte: "grupo no ramo", segmento: "Danos", linha: "Rural", branch_code: "1198", pro_forma_group: "B", premio_emitido: 1500, participacao: 1, posicao: 1}
+        - {recorte: "grupo no ramo", segmento: "VGBL", linha: "VGBL", branch_code: "1392", pro_forma_group: "B", premio_emitido: 3000, participacao: 1, posicao: 1}
+
+  - name: indicadores_compare_with_the_year_before
+    description: >
+      15 months hold a single window of 3 months that has another one a year
+      earlier. The months of both weigh 1, 2 and 3, and those in between 100, so
+      a wrong month spoils every sum. Claims and commission are flat, so the mean
+      of the monthly rates isn't the rate. A doubled. B stopped writing and keeps
+      a row with no premium; it ceded all it had, so it has no net loss ratio. C
+      is new, and 99.6% of its premium is of the capitalisation regime, so it has
+      no loss ratio at all. D has only the zeros that SUSEP lists for every ramo
+      an insurer may sell, so it has no row. E has only a reversal, and a rate
+      over negative premium means nothing. These two cuts are the fewest that use
+      every column the model groups by.
+    model: fct_indicadores
+    overrides:
+      vars:
+        indicadores_desde: "2024-11-01"
+        indicadores_janelas: [3]
+        indicadores_recortes: ["mercado sem VGBL", "grupo no ramo"]
+    given:
+      - input: ref('fct_seguros')
+        format: sql
+        rows: |
+          with meses as (
+              select
+                  periodo_ref,
+                  n >= 12 as neste_ano,
+                  if(n between 3 and 11, 100, mod(n, 12) + 1) as peso
+              from unnest(generate_date_array('2024-11-01', '2026-01-01', interval 1 month)) as periodo_ref
+              with offset as n
+          ),
+          grupos as (
+              select *
+              from unnest([
+                  struct('A' as pro_forma_group, true as neste_ano, 80 as ganho, 20 as cap,
+                         64 as sinistro, 20 as comissao, 40 as cedido, 48 as recuperado),
+                  ('A', false, 40, 10, 16, 15, 20, 4),
+                  ('B', false, 12.5, 0, 5, 2.5, 12.5, 5),
+                  ('C', true, 0.1, 29.9, 0.08, 1.2, 0.05, 0.06),
+                  ('D', true, 0, 0, 0, 0, 0, 0),
+                  ('E', true, 0, -5, 0, -0.5, 0, 0)
+              ])
+          )
+          select
+              'Danos' as segmento, 'Crédito' as linha, '0748' as branch_code,
+              'Crédito Interno' as branch_name, pro_forma_group, periodo_ref,
+              cast((ganho + cap) * peso as numeric) as premio_emitido,
+              cast(ganho * peso as numeric) as premio_ganho,
+              cast(cap * peso as numeric) as premio_emitido_cap,
+              cast(sinistro as numeric) as sinistro_ocorrido,
+              cast(comissao as numeric) as desp_com,
+              cast(cedido * peso as numeric) as despesa_resseguros,
+              cast(recuperado as numeric) as receita_resseguro
+          from meses join grupos using (neste_ano)
+    expect:
+      rows:
+        - {recorte: "mercado sem VGBL", pro_forma_group: null, janela: 3, periodo_ref: "2026-01-01", premio_emitido: 750, premio_emitido_ano_antes: 375, crescimento: 1, posicao: 1, posicao_ano_antes: 1, participacao: 1, participacao_ano_antes: 1, sinistralidade: 0.4, sinistralidade_ano_antes: 0.2, sinistralidade_liquida: 0.2, sinistralidade_liquida_ano_antes: 0.3, comissao: 0.0828, comissao_ano_antes: 0.14}
+        - {recorte: "grupo no ramo", pro_forma_group: "A", janela: 3, periodo_ref: "2026-01-01", premio_emitido: 600, premio_emitido_ano_antes: 300, crescimento: 1, posicao: 1, posicao_ano_antes: 1, participacao: 0.8, participacao_ano_antes: 0.8, sinistralidade: 0.4, sinistralidade_ano_antes: 0.2, sinistralidade_liquida: 0.2, sinistralidade_liquida_ano_antes: 0.3, comissao: 0.1, comissao_ano_antes: 0.15}
+        - {recorte: "grupo no ramo", pro_forma_group: "B", janela: 3, periodo_ref: "2026-01-01", premio_emitido: 0, premio_emitido_ano_antes: 75, crescimento: -1, posicao: 3, posicao_ano_antes: 2, participacao: 0, participacao_ano_antes: 0.2, sinistralidade: null, sinistralidade_ano_antes: 0.2, sinistralidade_liquida: null, sinistralidade_liquida_ano_antes: null, comissao: null, comissao_ano_antes: 0.1}
+        - {recorte: "grupo no ramo", pro_forma_group: "C", janela: 3, periodo_ref: "2026-01-01", premio_emitido: 180, premio_emitido_ano_antes: 0, crescimento: null, posicao: 2, posicao_ano_antes: null, participacao: 0.24, participacao_ano_antes: 0, sinistralidade: null, sinistralidade_ano_antes: null, sinistralidade_liquida: null, sinistralidade_liquida_ano_antes: null, comissao: 0.02, comissao_ano_antes: null}
+        - {recorte: "grupo no ramo", pro_forma_group: "E", janela: 3, periodo_ref: "2026-01-01", premio_emitido: -30, premio_emitido_ano_antes: 0, crescimento: null, posicao: 4, posicao_ano_antes: null, participacao: -0.04, participacao_ano_antes: 0, sinistralidade: null, sinistralidade_ano_antes: null, sinistralidade_liquida: null, sinistralidade_liquida_ano_antes: null, comissao: null, comissao_ano_antes: null}
+
+  - name: indicadores_windows_move_a_month_at_a_time
+    description: >
+      16 months hold two windows of 3 months that can be compared. Each month's
+      premium is twice the one before it (1, 2, 4...), so no other set of months
+      adds up to the same: one month too many, or too few, shows in the sum.
+    model: fct_indicadores
+    overrides:
+      vars:
+        indicadores_desde: "2024-10-01"
+        indicadores_janelas: [3]
+        indicadores_recortes: ["mercado sem VGBL", "grupo no ramo"]
+    given:
+      - input: ref('fct_seguros')
+        format: sql
+        rows: |
+          select
+              periodo_ref, 'Danos' as segmento, 'Automóvel' as linha,
+              '0531' as branch_code, 'Automóvel - Casco' as branch_name,
+              'A' as pro_forma_group,
+              cast(1 << n as numeric) as premio_emitido,
+              numeric '0' as premio_ganho,
+              numeric '0' as premio_emitido_cap,
+              numeric '0' as sinistro_ocorrido,
+              numeric '0' as desp_com,
+              numeric '0' as despesa_resseguros,
+              numeric '0' as receita_resseguro
+          from unnest(generate_date_array('2024-10-01', '2026-01-01', interval 1 month)) as periodo_ref
+          with offset as n
+    expect:
+      rows:
+        - {recorte: "mercado sem VGBL", periodo_ref: "2025-12-01", premio_emitido: 28672, premio_emitido_ano_antes: 7}
+        - {recorte: "mercado sem VGBL", periodo_ref: "2026-01-01", premio_emitido: 57344, premio_emitido_ano_antes: 14}
+        - {recorte: "grupo no ramo", periodo_ref: "2025-12-01", premio_emitido: 28672, premio_emitido_ano_antes: 7}
+        - {recorte: "grupo no ramo", periodo_ref: "2026-01-01", premio_emitido: 57344, premio_emitido_ano_antes: 14}
+
+  # ------------------------------------------------------------------ fct_pulso
+  - name: pulso_alerts_only_on_what_is_unusual_and_big
+    description: >
+      27 windows, so only the last one has the 24 earlier ones it takes. Loss
+      ratios go round 47, 50, 53, 51 and 49%, which makes 50% the median and 1
+      point the median deviation: the limit is 3 x 1.4826 points away, at 54.45%.
+      The last window decides each case: "Fora" is far out and big; "No limite"
+      is a hair past the limit and "Quase" a hair short of it; "Pequena" is as
+      far out as "Fora", with R$ 199.8 million at stake. In "Fora" group A adds
+      1050 of the 1200 million. The windows of 12 months are there to be left out.
+    model: fct_pulso
+    given:
+      - input: ref('fct_indicadores')
+        format: sql
+        rows: |
+          with janelas as (
+              select
+                  periodo_ref,
+                  n = 26 as ultima,
+                  [0.47, 0.50, 0.53, 0.51, 0.49][offset(mod(n, 5))] as de_sempre
+              from unnest(generate_date_array('2024-08-01', '2026-10-01', interval 1 month)) as periodo_ref
+              with offset as n
+          ),
+          grupos as (
+              select 'Fora' as linha, 'A' as pro_forma_group, 3000 as premio, 0.85 as no_fim
+              union all select 'Fora', 'B', 3000, 0.55
+              union all select 'No limite', 'A', 9000, 0.5445
+              union all select 'Quase', 'A', 9000, 0.5444
+              union all select 'Pequena', 'A', 999, 0.7
+          ),
+          montantes as (
+              select
+                  linha, pro_forma_group, periodo_ref,
+                  cast(premio * 1000000 as numeric) as premio_ganho,
+                  cast(round(premio * 1000000 * if(ultima, no_fim, de_sempre)) as numeric)
+                      as sinistro_ocorrido
+              from janelas cross join grupos
+          )
+          select
+              if(grouping(pro_forma_group) = 1, 'linha', 'grupo na linha') as recorte,
+              janela, linha, pro_forma_group, periodo_ref,
+              sum(sinistro_ocorrido) / sum(premio_ganho) as sinistralidade,
+              cast(null as numeric) as comissao,
+              cast(null as numeric) as crescimento,
+              sum(premio_ganho) as premio_ganho,
+              sum(sinistro_ocorrido) as sinistro_ocorrido,
+              cast(null as numeric) as premio_emitido,
+              cast(null as numeric) as premio_emitido_ano_antes,
+              cast(null as numeric) as premio_emitido_cap,
+              cast(null as numeric) as desp_com
+          from montantes cross join unnest([3, 12]) as janela
+          group by grouping sets (
+              (janela, linha, periodo_ref), (janela, linha, periodo_ref, pro_forma_group)
+          )
+    expect:
+      rows:
+        - {linha: "Fora", indicador: "sinistralidade", periodo_ref: "2026-10-01", valor: 0.7, normal: 0.5, impacto: 1200000000, alerta: true, meses_em_alerta: 1, principal_grupo: "A", parte_do_grupo: 0.875}
+        - {linha: "No limite", indicador: "sinistralidade", periodo_ref: "2026-10-01", valor: 0.5445, normal: 0.5, impacto: 400500000, alerta: true, meses_em_alerta: 1, principal_grupo: "A", parte_do_grupo: 1}
+        - {linha: "Quase", indicador: "sinistralidade", periodo_ref: "2026-10-01", valor: 0.5444, normal: 0.5, impacto: 399600000, alerta: false, meses_em_alerta: 0, principal_grupo: "A", parte_do_grupo: 1}
+        - {linha: "Pequena", indicador: "sinistralidade", periodo_ref: "2026-10-01", valor: 0.7, normal: 0.5, impacto: 199800000, alerta: false, meses_em_alerta: 0, principal_grupo: "A", parte_do_grupo: 1}
+
+  - name: pulso_counts_the_months_in_a_row
+    description: >
+      Same history, with the commission this time, and four windows to judge: 65,
+      65, 50 and 60%. Two months in alert, one without, and the count starts
+      again. The median stays at 50% throughout. A third of the premium is of the
+      capitalisation regime, which has no earned premium: the money at stake is a
+      fraction of both.
+    model: fct_pulso
+    given:
+      - input: ref('fct_indicadores')
+        format: sql
+        rows: |
+          with taxas as (
+              select
+                  periodo_ref,
+                  case n
+                      when 26 then 0.65 when 27 then 0.65 when 28 then 0.5 when 29 then 0.6
+                      else [0.47, 0.50, 0.53, 0.51, 0.49][offset(mod(n, 5))]
+                  end as comissao
+              from unnest(generate_date_array('2024-05-01', '2026-10-01', interval 1 month)) as periodo_ref
+              with offset as n
+          )
+          select
+              recorte, 3 as janela, 'Linha' as linha,
+              if(recorte = 'linha', null, 'A') as pro_forma_group,
+              periodo_ref,
+              cast(comissao as numeric) as comissao,
+              cast(9000000000 * comissao as numeric) as desp_com,
+              cast(6000000000 as numeric) as premio_ganho,
+              cast(3000000000 as numeric) as premio_emitido_cap,
+              cast(null as numeric) as sinistralidade,
+              cast(null as numeric) as crescimento,
+              cast(null as numeric) as sinistro_ocorrido,
+              cast(null as numeric) as premio_emitido,
+              cast(null as numeric) as premio_emitido_ano_antes
+          from taxas cross join unnest(['linha', 'grupo na linha']) as recorte
+    expect:
+      rows:
+        - {indicador: "comissao", periodo_ref: "2026-07-01", valor: 0.65, normal: 0.5, impacto: 1350000000, alerta: true, meses_em_alerta: 1}
+        - {indicador: "comissao", periodo_ref: "2026-08-01", valor: 0.65, normal: 0.5, impacto: 1350000000, alerta: true, meses_em_alerta: 2}
+        - {indicador: "comissao", periodo_ref: "2026-09-01", valor: 0.5, normal: 0.5, impacto: 0, alerta: false, meses_em_alerta: 0}
+        - {indicador: "comissao", periodo_ref: "2026-10-01", valor: 0.6, normal: 0.5, impacto: 900000000, alerta: true, meses_em_alerta: 1}
+
+  - name: pulso_names_a_group_that_stopped_writing
+    description: >
+      Groups A and B wrote the same. In the last window B wrote nothing: the line
+      falls 49.5% where 1% up is normal, and the whole fall belongs to B.
+    model: fct_pulso
+    given:
+      - input: ref('fct_indicadores')
+        format: sql
+        rows: |
+          with premios as (
+              select
+                  periodo_ref, pro_forma_group,
+                  cast(3000000000 as numeric) as antes,
+                  cast(3000000000 * case
+                      when n < 26 then 1 + [-0.02, 0.01, 0.04, 0.02, 0][offset(mod(n, 5))]
+                      when pro_forma_group = 'A' then 1.01
+                      else 0
+                  end as numeric) as premio
+              from unnest(generate_date_array('2024-08-01', '2026-10-01', interval 1 month)) as periodo_ref
+              with offset as n
+              cross join unnest(['A', 'B']) as pro_forma_group
+          )
+          select
+              if(grouping(pro_forma_group) = 1, 'linha', 'grupo na linha') as recorte,
+              3 as janela, 'Linha' as linha, pro_forma_group, periodo_ref,
+              sum(premio) / sum(antes) - 1 as crescimento,
+              sum(premio) as premio_emitido,
+              sum(antes) as premio_emitido_ano_antes,
+              cast(null as numeric) as sinistralidade,
+              cast(null as numeric) as comissao,
+              cast(null as numeric) as premio_ganho,
+              cast(null as numeric) as premio_emitido_cap,
+              cast(null as numeric) as sinistro_ocorrido,
+              cast(null as numeric) as desp_com
+          from premios
+          group by grouping sets ((periodo_ref), (periodo_ref, pro_forma_group))
+    expect:
+      rows:
+        - {linha: "Linha", indicador: "crescimento", periodo_ref: "2026-10-01", valor: -0.495, normal: 0.01, impacto: -3030000000, alerta: true, meses_em_alerta: 1, principal_grupo: "B", parte_do_grupo: 1}
+
+  # ------------------------------------------- what the other files of SUSEP tell
+  - name: uf_has_regions_names_and_no_empty_rows
+    description: >
+      One state of each region, the ones people misplace. A row with claims and no
+      premium stays, and so does a reversal; a row of zeros goes. A ramo or an
+      insurer that no lookup has still gets a line and a group, as in fct_seguros.
+    model: fct_uf
+    given:
+      - input: ref('stg_ses_uf')
+        format: sql
+        rows: |
+          select
+              date '2026-01-01' as periodo_ref, uf, entity_code, branch_code,
+              cast(premio as numeric) as premio, cast(sinistro as numeric) as sinistro
+          from unnest([
+              struct('TO' as uf, 'E1' as entity_code, '0531' as branch_code, 100 as premio, 40 as sinistro),
+              ('TO', 'E1', '0531', 10, 0),
+              ('MA', 'E1', '0531', 0, 7),
+              ('DF', 'E1', '0531', -5, 0),
+              ('ES', 'E1', '9999', 3, 0),
+              ('SP', 'E1', '0531', 0, 0)
+          ])
+          union all select date '2014-01-01', 'PR', 'E2', '0531', numeric '2', numeric '1'
+          union all select date '2013-12-01', 'SP', 'E1', '0531', numeric '8', numeric '1'
+      - input: ref('dim_cnseg')
+        format: sql
+        rows: "select '0531' as branch_code, 'Automóvel' as linha, 'Danos' as segmento"
+      - input: ref('dim_ramo')
+        format: sql
+        rows: "select '0531' as branch_code, 'Casco' as branch_name"
+      - input: ref('dim_entidade')
+        format: sql
+        rows: "select 'E1' as entity_code, 'Alfa S.A.' as entity_name, 'Alfa' as pro_forma_group"
+    expect:
+      rows:
+        - {uf: "TO", regiao: "Norte", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio: 110, sinistro: 40}
+        - {uf: "MA", regiao: "Nordeste", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio: 0, sinistro: 7}
+        - {uf: "DF", regiao: "Centro-Oeste", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio: -5, sinistro: 0}
+        - {uf: "ES", regiao: "Sudeste", linha: "Demais linhas", segmento: "Danos", branch_name: null, entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio: 3, sinistro: 0}
+        - {uf: "PR", regiao: "Sul", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", entity_name: null, pro_forma_group: "E2", premio: 2, sinistro: 1}
+
+  - name: solvencia_only_of_who_writes_premium
+    description: >
+      E1's capital comes in two pieces and its premium is of 12 months, not 13 and
+      none after the month. E2 is below the minimum. E3 has no minimum to meet, and
+      E4 stopped writing more than a year ago but still files zeros.
+    model: fct_solvencia
+    given:
+      - input: ref('stg_ses_solvencia')
+        format: sql
+        rows: |
+          select
+              date '2025-12-01' as periodo_ref, entity_code,
+              cast(pla as numeric) as pla, cast(cmr as numeric) as cmr
+          from unnest([
+              struct('E1' as entity_code, 60 as pla, 30 as cmr),
+              ('E1', 40, 20), ('E2', 40, 80), ('E3', 90, 0), ('E4', 90, 30)
+          ])
+          union all select date '2016-12-01', 'E1', numeric '6', numeric '4'
+          union all select date '2016-11-01', 'E1', numeric '1', numeric '1'
+      - input: ref('fct_seguros')
+        format: sql
+        rows: |
+          select date '2025-12-01' as periodo_ref, 'E1' as entity_code, numeric '5' as premio_emitido
+          union all select date '2025-12-01', 'E1', numeric '6'
+          union all select date '2025-01-01', 'E1', numeric '7'
+          union all select date '2024-12-01', 'E1', numeric '1000'
+          union all select date '2025-06-01', 'E2', numeric '3'
+          union all select date '2025-06-01', 'E3', numeric '3'
+          union all select date '2024-12-01', 'E4', numeric '3'
+          union all select date '2025-06-01', 'E4', numeric '0'
+          union all select date '2016-11-01', 'E1', numeric '3'
+      - input: ref('dim_entidade')
+        format: sql
+        rows: "select 'E1' as entity_code, 'Alfa S.A.' as entity_name, 'Alfa' as pro_forma_group"
+    expect:
+      rows:
+        - {periodo_ref: "2016-12-01", entity_code: "E1", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio_12m: 3, pla: 6, cmr: 4, folga: 2, cobertura: 1.5}
+        - {periodo_ref: "2025-12-01", entity_code: "E1", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", premio_12m: 18, pla: 100, cmr: 50, folga: 50, cobertura: 2}
+        - {periodo_ref: "2025-12-01", entity_code: "E2", entity_name: null, pro_forma_group: "E2", premio_12m: 3, pla: 40, cmr: 80, folga: -40, cobertura: 0.5}
+
+  - name: provisoes_have_four_parts
+    description: >
+      Each provision of the source is a power of 2, so a sum tells which ones are
+      in it. A row stays if any of the parts has an amount, even a negative one, or
+      two that cancel out, as in E2. The row of zeros goes.
+    model: fct_provisoes
+    given:
+      - input: ref('stg_ses_provisoes')
+        format: sql
+        rows: |
+          select
+              periodo_ref, entity_code, branch_code,
+              n * 1 - if(only = 'premios', 9, 0) as ppng, n * 2 as ppngretro, n * 4 as ppngrvne,
+              n * 8 - if(only = 'sinistros', 9, 0) as psl, n * 16 as ibnr, n * 32 as ibner,
+              n * 64 - if(only = 'beneficios', 9, 0) as provbenefconceder, n * 128 as provbenefconcedido,
+              n * 256 as pdr, n * 512 as pcc, n * 1024 as pip, n * 2048 as pda, n * 4096 as pcp,
+              n * 8192 - if(only = 'outras', 9, 0) as outras,
+              n * 16384 - if(only = 'recuperavel', 9, 0) as rec_sinliq, n * 32768 as rec_ibnr, n * 65536 as rec_ibner
+          from unnest([
+              struct(
+                  date '2026-01-01' as periodo_ref, 'E1' as entity_code, '0531' as branch_code,
+                  numeric '1' as n, '' as only
+              ),
+              ('2026-01-01', 'E1', '9999', 1, ''), ('2026-01-01', 'E1', '9999', 1, ''),
+              ('2013-12-01', 'E1', '0531', 1, ''), ('2026-01-01', 'E3', '0531', 0, ''),
+              ('2026-01-01', 'P1', '0531', 0, 'premios'), ('2026-01-01', 'P2', '0531', 0, 'sinistros'),
+              ('2026-01-01', 'P3', '0531', 0, 'beneficios'), ('2026-01-01', 'P4', '0531', 0, 'outras'),
+              ('2014-01-01', 'P5', '0531', 0, 'recuperavel')
+          ])
+          union all
+          select date '2026-01-01', 'E2', '0531', 5, 0, 0, -5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      - input: ref('dim_cnseg')
+        format: sql
+        rows: "select '0531' as branch_code, 'Automóvel' as linha, 'Danos' as segmento"
+      - input: ref('dim_ramo')
+        format: sql
+        rows: "select '0531' as branch_code, 'Casco' as branch_name"
+      - input: ref('dim_entidade')
+        format: sql
+        rows: "select 'E1' as entity_code, 'Alfa S.A.' as entity_name, 'Alfa' as pro_forma_group"
+    expect:
+      rows:
+        - {entity_code: "E1", pro_forma_group: "Alfa", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: 16383, provisao_premios: 7, provisao_sinistros: 56, provisao_beneficios: 192, outras_provisoes: 16128, recuperavel_resseguro: 114688}
+        - {entity_code: "E1", pro_forma_group: "Alfa", linha: "Demais linhas", segmento: "Danos", branch_name: null, provisao_total: 32766, provisao_premios: 14, provisao_sinistros: 112, provisao_beneficios: 384, outras_provisoes: 32256, recuperavel_resseguro: 229376}
+        - {entity_code: "E2", pro_forma_group: "E2", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: 0, provisao_premios: 5, provisao_sinistros: -5, provisao_beneficios: 0, outras_provisoes: 0, recuperavel_resseguro: 0}
+        - {entity_code: "P1", pro_forma_group: "P1", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: -9, provisao_premios: -9, provisao_sinistros: 0, provisao_beneficios: 0, outras_provisoes: 0, recuperavel_resseguro: 0}
+        - {entity_code: "P2", pro_forma_group: "P2", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: -9, provisao_premios: 0, provisao_sinistros: -9, provisao_beneficios: 0, outras_provisoes: 0, recuperavel_resseguro: 0}
+        - {entity_code: "P3", pro_forma_group: "P3", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: -9, provisao_premios: 0, provisao_sinistros: 0, provisao_beneficios: -9, outras_provisoes: 0, recuperavel_resseguro: 0}
+        - {entity_code: "P4", pro_forma_group: "P4", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: -9, provisao_premios: 0, provisao_sinistros: 0, provisao_beneficios: 0, outras_provisoes: -9, recuperavel_resseguro: 0}
+        - {entity_code: "P5", pro_forma_group: "P5", linha: "Automóvel", segmento: "Danos", branch_name: "Casco", provisao_total: 0, provisao_premios: 0, provisao_sinistros: 0, provisao_beneficios: 0, outras_provisoes: 0, recuperavel_resseguro: -9}
+
+  - name: vgbl_follows_the_money
+    description: >
+      Contributions are the premium of the line VGBL alone. Withdrawals come in
+      pieces, each with one of the amounts. Only transfers of VGBL count, by their
+      direction; the odd "P" of the source is neither. E2 to E6 have one amount
+      each, and stay. E7 has a balance of zero, and goes. So does February: only
+      the contributions have it.
+    model: fct_vgbl
+    given:
+      - input: ref('fct_seguros')
+        format: sql
+        rows: |
+          select date '2026-01-01' as periodo_ref, 'E1' as entity_code, 'VGBL' as linha, numeric '100' as premio_emitido
+          union all select date '2026-01-01', 'E1', 'VGBL', numeric '20'
+          union all select date '2026-01-01', 'E1', 'Pessoas Coletivo', numeric '999'
+          union all select date '2013-12-01', 'E1', 'VGBL', numeric '7'
+          union all select date '2026-01-01', 'E3', 'VGBL', numeric '3'
+          union all select date '2026-02-01', 'E1', 'VGBL', numeric '50'
+      - input: ref('stg_ses_vgbl_resgates')
+        format: sql
+        rows: |
+          select
+              date '2026-01-01' as periodo_ref, 'E1' as entity_code,
+              numeric '30' as resgate_total, cast(null as numeric) as resgate_parcial,
+              cast(null as numeric) as pagamento_programado
+          union all select date '2026-01-01', 'E1', null, numeric '15', null
+          union all select date '2026-01-01', 'E1', null, null, numeric '5'
+          union all select date '2026-01-01', 'E4', numeric '2', null, null
+      - input: ref('stg_ses_transferencias')
+        format: sql
+        rows: |
+          select date '2026-01-01' as periodo_ref, 'E1' as entity_code, 'VGBL' as plano, 'D' as tipo, numeric '4' as valor
+          union all select date '2026-01-01', 'E2', 'VGBL', 'R', numeric '4'
+          union all select date '2026-01-01', 'E5', 'VGBL', 'D', numeric '6'
+          union all select date '2026-01-01', 'E1', 'VGBL', 'P', numeric '1'
+          union all select date '2026-01-01', 'E1', 'PGBL', 'R', numeric '500'
+      - input: ref('stg_ses_vgbl_fundos')
+        format: sql
+        rows: |
+          select date '2026-01-01' as periodo_ref, 'E1' as entity_code, numeric '1000' as saldo
+          union all select date '2014-01-01', 'E6', numeric '8'
+          union all select date '2026-01-01', 'E7', numeric '0'
+      - input: ref('dim_entidade')
+        format: sql
+        rows: "select 'E1' as entity_code, 'Alfa S.A.' as entity_name, 'Alfa' as pro_forma_group"
+    expect:
+      rows:
+        - {periodo_ref: "2026-01-01", entity_code: "E1", entity_name: "Alfa S.A.", pro_forma_group: "Alfa", aportes: 120, resgates: 50, captacao_liquida: 70, portabilidade_recebida: 0, portabilidade_cedida: 4, saldo: 1000}
+        - {periodo_ref: "2026-01-01", entity_code: "E2", entity_name: null, pro_forma_group: "E2", aportes: 0, resgates: 0, captacao_liquida: 0, portabilidade_recebida: 4, portabilidade_cedida: 0, saldo: 0}
+        - {periodo_ref: "2026-01-01", entity_code: "E3", entity_name: null, pro_forma_group: "E3", aportes: 3, resgates: 0, captacao_liquida: 3, portabilidade_recebida: 0, portabilidade_cedida: 0, saldo: 0}
+        - {periodo_ref: "2026-01-01", entity_code: "E4", entity_name: null, pro_forma_group: "E4", aportes: 0, resgates: 2, captacao_liquida: -2, portabilidade_recebida: 0, portabilidade_cedida: 0, saldo: 0}
+        - {periodo_ref: "2026-01-01", entity_code: "E5", entity_name: null, pro_forma_group: "E5", aportes: 0, resgates: 0, captacao_liquida: 0, portabilidade_recebida: 0, portabilidade_cedida: 6, saldo: 0}
+        - {periodo_ref: "2014-01-01", entity_code: "E6", entity_name: null, pro_forma_group: "E6", aportes: 0, resgates: 0, captacao_liquida: 0, portabilidade_recebida: 0, portabilidade_cedida: 0, saldo: 8}
 
   # ----------------------------------------------------------------- dimensions
   - name: dim_cnseg_lpads_trims_and_filters_codes
@@ -232,6 +760,33 @@ unit_tests:
         - {branch_code: "0980", cnseg_segmento: "Danos e Responsabilidades"}
         - {branch_code: "0114", cnseg_segmento: "Pessoas"}
 
+  - name: dim_cnseg_names_the_line_of_business
+    description: >
+      Most lines come from the level-2 group. Rural and Transportes keep the
+      level-1 name, whatever is under it, and what has no line of its own falls
+      into 'Demais linhas'. The lines make three segments: VGBL, life without it
+      and everything else.
+    model: dim_cnseg
+    given:
+      - input: ref('cnseg_ramos')
+        rows:
+          - {ramo_code: "0001", segmento: "s", grupo_1: "Previdência Aberta", grupo_2: "Família VGBL"}
+          - {ramo_code: "0002", segmento: "s", grupo_1: "Patrimonial", grupo_2: "Massificados"}
+          - {ramo_code: "0003", segmento: "s", grupo_1: "Rural", grupo_2: "Agrícola"}
+          - {ramo_code: "0004", segmento: "s", grupo_1: "Riscos Financeiros", grupo_2: "Crédito"}
+          - {ramo_code: "0005", segmento: "s", grupo_1: "Patrimonial", grupo_2: "Risco de Engenharia"}
+          - {ramo_code: "0006", segmento: "s", grupo_1: "Planos de Risco", grupo_2: "Seguro Coletivo"}
+          - {ramo_code: "0007", segmento: "s", grupo_1: "Planos de Risco", grupo_2: "Seguro Individual"}
+    expect:
+      rows:
+        - {branch_code: "0001", linha: "VGBL", segmento: "VGBL"}
+        - {branch_code: "0002", linha: "Patrimonial massificado", segmento: "Danos"}
+        - {branch_code: "0003", linha: "Rural", segmento: "Danos"}
+        - {branch_code: "0004", linha: "Crédito", segmento: "Danos"}
+        - {branch_code: "0005", linha: "Demais linhas", segmento: "Danos"}
+        - {branch_code: "0006", linha: "Pessoas Coletivo", segmento: "Pessoas"}
+        - {branch_code: "0007", linha: "Pessoas Individual", segmento: "Pessoas"}
+
   - name: dim_grupo_economico_keeps_latest_name_per_code
     description: >
       Window dedup: row_number() partitioned by trim(cogrupo) ordered by
@@ -251,18 +806,108 @@ unit_tests:
         - {economic_group_code: "G1", economic_group_name: "Nome Novo"}
         - {economic_group_code: "G2", economic_group_name: "Outro Grupo"}
 
-  - name: dim_ramo_distinct_trimmed_codes
+  - name: dim_ramo_one_row_per_code
     description: >
-      Representative test of the distinct+trim idiom shared by dim_ramo,
-      dim_grupo_ramo and dim_entidade: whitespace variants collapse into one
-      row after trim, empty codes are filtered.
+      Representative test of the idiom shared by dim_ramo and dim_grupo_ramo.
+      The fact joins them on the code, so a repeated one would duplicate
+      premium: two spellings of a name collapse into one row, as do whitespace
+      variants, and empty codes are filtered.
     model: dim_ramo
     given:
       - input: source('susep_ses_bronze', 'ses_ramos')
         rows:
           - {coramo: " 0114 ", noramo: " Penhor Rural "}
           - {coramo: "0114", noramo: "Penhor Rural"}
+          - {coramo: "0118", noramo: "Compreensivo Empresarial"}
+          - {coramo: "0118", noramo: "Compreensivo empresarial"}
           - {coramo: "", noramo: "Filtrado"}
     expect:
       rows:
         - {branch_code: "0114", branch_name: "Penhor Rural"}
+        - {branch_code: "0118", branch_name: "Compreensivo empresarial"}
+
+  - name: dim_entidade_pro_forma_group_precedence
+    description: >
+      pro_forma_group = hand-maintained map, else the insurer's most recent
+      economic group, else its own name when that group is one of SUSEP's two
+      residual buckets (or there is none). E1: the map wins over the economic
+      group. E2: not in the map, the 2025 group beats the 2023 one. E3 and E4:
+      INDEPENDENTE and OUTROS GRUPOS are never a group. E5: no group at all.
+    model: dim_entidade
+    given:
+      - input: source('susep_ses_bronze', 'ses_cias')
+        rows:
+          - {Coenti: " E1 ", Noenti: " XS2 VIDA E PREVIDÊNCIA S.A. "}
+          - {Coenti: "E2", Noenti: "Seguradora Dois"}
+          - {Coenti: "E3", Noenti: "Seguradora Três"}
+          - {Coenti: "E4", Noenti: "Seguradora Quatro"}
+          - {Coenti: "E5", Noenti: "Seguradora Cinco"}
+          - {Coenti: "", Noenti: "Filtrada"}
+      - input: ref('grupos_pro_forma')
+        format: sql
+        rows: |
+          select 'E1' as entity_code, 'nome no mapa' as insurer, 'Caixa' as pro_forma_group, '' as note
+      - input: source('susep_ses_bronze', 'ses_grupos_economicos')
+        rows:
+          - {coenti: "E1", cogrupo: "00001", nogrupo: "HOLDING XS", damesano: "202506"}
+          - {coenti: "E2", cogrupo: "00002", nogrupo: "GRUPO ANTIGO", damesano: "202301"}
+          - {coenti: " E2 ", cogrupo: "00003", nogrupo: "GRUPO ATUAL", damesano: "202506"}
+          - {coenti: "E3", cogrupo: "01225", nogrupo: "INDEPENDENTE", damesano: "202506"}
+          - {coenti: "E4", cogrupo: "99999", nogrupo: "OUTROS GRUPOS", damesano: "202506"}
+    expect:
+      rows:
+        - {entity_code: "E1", entity_name: "XS2 VIDA E PREVIDÊNCIA S.A.", pro_forma_group: "Caixa"}
+        - {entity_code: "E2", entity_name: "Seguradora Dois", pro_forma_group: "GRUPO ATUAL"}
+        - {entity_code: "E3", entity_name: "Seguradora Três", pro_forma_group: "Seguradora Três"}
+        - {entity_code: "E4", entity_name: "Seguradora Quatro", pro_forma_group: "Seguradora Quatro"}
+        - {entity_code: "E5", entity_name: "Seguradora Cinco", pro_forma_group: "Seguradora Cinco"}
+
+  - name: dim_entidade_one_row_per_code
+    description: >
+      The fact joins this model on entity_code, so a repeated code would
+      duplicate premium. Two spellings of the same insurer collapse into one
+      row, and an insurer that is in the map but not yet in ses_cias still gets
+      a row, named by the map.
+    model: dim_entidade
+    given:
+      - input: source('susep_ses_bronze', 'ses_cias')
+        rows:
+          - {Coenti: "E1", Noenti: "Seguradora Um"}
+          - {Coenti: "E1", Noenti: "Seguradora Um S.A."}
+      - input: ref('grupos_pro_forma')
+        format: sql
+        rows: |
+          select 'E9' as entity_code, 'Seguradora Nova' as insurer, 'Grupo Novo' as pro_forma_group, '' as note
+      - input: source('susep_ses_bronze', 'ses_grupos_economicos')
+        rows: []
+    expect:
+      rows:
+        - {entity_code: "E1", entity_name: "Seguradora Um S.A.", pro_forma_group: "Seguradora Um S.A."}
+        - {entity_code: "E9", entity_name: "Seguradora Nova", pro_forma_group: "Grupo Novo"}
+
+  - name: dim_evento_carteira_keeps_market_wide_events
+    description: >
+      Names and groups are looked up for both sides of the event. An event with
+      no insurer (a line of business that changed code for everyone) keeps its
+      row, with NULL names, and its blank codes come out as NULL.
+    model: dim_evento_carteira
+    given:
+      - input: ref('eventos_carteira')
+        format: sql
+        rows: |
+          select date '2024-09-01' as event_month, 'incorporacao' as event_type, 'E1' as entity_code,
+                 'E2' as counterparty_code, '0977;0993' as branch_codes, true as in_pro_forma,
+                 'E2 incorpora E1' as description, 'ata' as evidence, cast(null as string) as source_url
+          union all
+          select date '2025-01-01', 'reclassificacao_ramo', '', '', '1101;1111', false,
+                 'Troca de código', 'SUSEP', ''
+      - input: ref('dim_entidade')
+        format: sql
+        rows: |
+          select 'E1' as entity_code, 'Incorporada' as entity_name, 'Caixa' as pro_forma_group
+          union all
+          select 'E2', 'Incorporadora', 'Caixa'
+    expect:
+      rows:
+        - {event_month: "2024-09-01", entity_code: "E1", entity_name: "Incorporada", pro_forma_group: "Caixa", counterparty_code: "E2", counterparty_name: "Incorporadora", counterparty_group: "Caixa", in_pro_forma: true}
+        - {event_month: "2025-01-01", entity_code: null, entity_name: null, pro_forma_group: null, counterparty_code: null, counterparty_name: null, counterparty_group: null, in_pro_forma: false}

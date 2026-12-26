@@ -1,231 +1,224 @@
 """Entrypoint for the SUSEP insights agent.
 
-Wires the BQ tools into a Claude Agent SDK run, drives one report-generation
-pass, and publishes the artifacts (analysis, SQL appendix, run log) to the GCS
-reports bucket — the source of truth. Local copies under `reports/` are scratch
-only (salvage if the upload fails).
+One run writes one edition. The agent sends messages, queries and tests through
+``story_tools``, and the ``src.story`` package turns them into slides. A second
+agent reviews the deck (see ``reviewer``), and this module publishes the result
+to the GCS reports bucket, the source of truth. Local copies under `reports/`
+are scratch only (salvage if the upload fails).
 
-Run locally (needs an agent provider in .env — ANTHROPIC_API_KEY,
-CLAUDE_CODE_OAUTH_TOKEN, or AGENT_PROVIDER=local — plus the `claude` CLI):
+Run locally (needs an agent provider in .env: ANTHROPIC_API_KEY,
+CLAUDE_CODE_OAUTH_TOKEN or AGENT_PROVIDER=local; the Agent SDK ships its own
+Claude Code CLI; the PDF needs LibreOffice):
 
-    uv run python -m src.agent.main
+    uv run python -m src.agent.main                    # publishes and e-mails
+    uv run python -m src.agent.main --dry-run          # only writes reports/dry-run/
+    uv run python -m src.agent.main --edition curta    # instead of what is due today
 
-Guardrails: a default-deny tool gate (only the read-only BQ tools may run), a
-turn cap and a USD budget cap — both from config — on top of the per-query byte
-cap already enforced in run_sql.
+Guardrails: isolated sessions with a default-deny tool gate (see ``options``),
+a turn cap and a USD budget cap for each one (from config), on top of the
+per-query byte cap already enforced in run_sql.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import sys
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
-from claude_agent_sdk import (
-    AssistantMessage,
-    ClaudeAgentOptions,
-    ResultMessage,
-    TextBlock,
-    query,
-)
+from claude_agent_sdk import ClaudeAgentOptions
 
+from src.agent.brief import build_system_prompt
+from src.agent.coverage import read_coverage
 from src.agent.emailer import send_report
-from src.agent.glossary import build_glossary
-from src.agent.history import build_history_digest, next_mode
-from src.agent.providers import provider_env, require_provider_credentials
-from src.agent.publisher import ReportStore, publish_run, queries_path, reserve_stem
-from src.agent.queries import render_queries_appendix, write_queries_appendix
-from src.agent.report import extract_body, render_report, write_local_copy
+from src.agent.history import next_mode, read_report
+from src.agent.options import build_agent_options
+from src.agent.providers import require_provider_credentials
+from src.agent.publisher import ReportStore, publish_run, reserve_stem
+from src.agent.pulse import read_pulse
+from src.agent.queries import render_queries_appendix
+from src.agent.report import render_report, write_edition
+from src.agent.reviewer import BUDGET_SHARE, Outcome, review_deck
 from src.agent.runlog import collector, get_run_log_lines
-from src.agent.sdk_tools import (
-    ALLOWED_TOOLS,
-    SERVER_NAME,
-    build_bq_server,
-    get_query_log,
-    tool_gate,
-)
-from src.config import get_settings
+from src.agent.sdk_tools import get_query_log
+from src.agent.session import AgentSession
+from src.agent.story_tools import STORY_TOOLS, build_story_server, query_results, stop_unless
+from src.config import Settings, get_settings
+from src.story.corrections import corrections_page, pending_batches, render_corrections
+from src.story.edition import EDITIONS, FULL, plan_edition
+from src.story.mail import write_mail
+from src.story.markdown import write_deck
+from src.story.pulse import pulse_page
+from src.story.storyline import Storyline, UnfinishedDeckError
 
 log = structlog.get_logger(__name__)
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_SYSTEM_PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "system.md"
+_REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 
-_USER_PROMPT = (
-    "Gere o relatório de insights de hoje sobre os dados SUSEP SES. "
-    "Siga o processo e respeite o contrato de saída definidos no system prompt."
-)
+_USER_PROMPT = "Escreva a edição de hoje, do primeiro ao último slide, e feche o deck."
 
 
-async def _prompt_stream() -> AsyncIterator[dict[str, Any]]:
-    """Yield the user prompt as a streaming message.
+async def _write_and_review(
+    story: Storyline,
+    options: ClaudeAgentOptions,
+    settings: Settings,
+    review_budget_usd: float,
+    corrections: str,
+) -> tuple[AgentSession, Outcome]:
+    """One agent writes the deck, another reviews it, and the first one fixes it.
 
-    can_use_tool requires streaming input mode, so the prompt must be an async
-    iterable rather than a plain string. We emit one user message; the SDK ends
-    input once this generator is exhausted.
+    A session cut short by its budget still counts if it left enough slides:
+    every one that was accepted is complete.
     """
-    yield {
-        "type": "user",
-        "session_id": "",
-        "message": {"role": "user", "content": _USER_PROMPT},
-        "parent_tool_use_id": None,
-    }
+    async with AgentSession("author", options) as author:
+        await author.tell(_USER_PROMPT)
+        if not story.publishable:
+            raise UnfinishedDeckError(f"{story.missing} ({author.trouble or author.answer[-500:]})")
+        review = await review_deck(story, author, settings, review_budget_usd, corrections)
+    if not story.publishable:
+        raise UnfinishedDeckError(f"the reviewer refused slides {review.dropped}. {story.missing}")
+    if not story.closed:
+        log.warning("agent.run.not_closed", trouble=author.trouble, answer=author.answer[-500:])
+    return author, review
 
 
-_MODE_INSTRUCTIONS = {
-    "deep-dive": (
-        "Modo deste run: **deep-dive**. Escolha um fio do histórico abaixo com "
-        "pergunta em aberto, chame `read_report(date)` PRIMEIRO para recuperar "
-        "os números e o SQL exatos daquele report, e aprofunde com queries "
-        "NOVAS (quebra mais fina, o driver por trás, série mais longa, "
-        "entidades/ramos afetados)."
-    ),
-    "novo ângulo": (
-        "Modo deste run: **novo ângulo**. Investigue algo que o histórico abaixo ainda não cobriu."
-    ),
-}
+async def run_agent(*, dry_run: bool = False, edition: str | None = None) -> dict[str, Any]:
+    """Write one edition and publish it. Returns run metadata.
 
-
-def _build_system_prompt(store: ReportStore) -> str:
-    base = _SYSTEM_PROMPT_PATH.read_text(encoding="utf-8")
-    glossary = build_glossary()
-    history = build_history_digest(store=store)
-    mode = next_mode(store.load_manifest())
-    return (
-        f"{base}\n\n"
-        f"## Glossário (dbt docs)\n\n{glossary}\n\n"
-        f"## Modo deste run (definido pelo pipeline)\n\n{_MODE_INSTRUCTIONS[mode]}\n\n"
-        f"## Histórico de reports (o que já foi coberto)\n\n{history}\n"
-    )
-
-
-async def run_agent() -> dict[str, Any]:
-    """Drive one agent pass and write the report. Returns run metadata."""
+    ``edition`` is "completa" or "curta"; by default, whatever is due today.
+    With ``dry_run`` the run still reads the bucket (history, mode) but stops
+    after the local copies, the e-mail among them: nothing is published or sent.
+    """
     settings = get_settings()
     require_provider_credentials(settings)
     if not settings.gcp_project_id:
         raise RuntimeError("GCP_PROJECT_ID not set — populate .env.")
 
-    report_date = datetime.now(UTC).date()
+    today = datetime.now(UTC).date()
     store = ReportStore()
+    manifest = store.load_manifest()
+    coverage = read_coverage(today)
+    due = EDITIONS[edition] if edition else plan_edition(manifest, coverage, today)
+    if due is None:
+        log.info("agent.run.skipped", reason="this week's edition already went out")
+        return {"skipped": "a edição desta semana já saiu; use --edition para fazer outra"}
+    mode = "panorama" if due is FULL else next_mode(manifest)
+    corrections, pending = render_corrections(manifest), pending_batches(manifest)
 
-    options = ClaudeAgentOptions(
-        model=settings.agent_model,
-        system_prompt=_build_system_prompt(store),
-        mcp_servers={SERVER_NAME: build_bq_server()},
-        allowed_tools=ALLOWED_TOOLS,
-        can_use_tool=tool_gate,
-        permission_mode="default",
-        max_turns=settings.agent_max_turns,
-        # Local runs cost nothing and report no usage — a USD cap would be
-        # meaningless there; max_turns is the guardrail that still applies.
-        max_budget_usd=(
-            settings.agent_max_budget_usd if settings.agent_provider == "anthropic" else None
+    story = Storyline(due, coverage, query_results, lambda stem: read_report(stem, store=store))
+    server = build_story_server(story)  # starts the query log, where the pulse comes first
+    pulse = read_pulse(coverage.latest_month)
+    story.appendix = [
+        pulse_page(pulse, coverage),
+        *(corrections_page(batch, coverage) for batch in pending),
+    ]
+    budget_usd = settings.agent_max_budget_usd * due.budget
+    options = build_agent_options(
+        settings,
+        system_prompt=build_system_prompt(
+            edition=due,
+            mode=mode,
+            coverage=coverage,
+            today=today,
+            manifest=manifest,
+            pulse=pulse,
+            corrections=corrections,
+            pending=pending,
         ),
-        env=provider_env(settings),
-        cwd=str(_REPO_ROOT),
-        # Don't inherit the repo's CLAUDE.md / settings into the agent run.
-        setting_sources=None,
+        server=server,
+        max_turns=settings.agent_max_turns,
+        max_budget_usd=budget_usd,
+        unattended=True,
+        allowed_tools=STORY_TOOLS,
+        before_stopping=stop_unless(lambda: story.missing),
     )
-
-    text_parts: list[str] = []
-    cost_usd: float | None = None
-    model_used = settings.agent_model
-
     log.info(
         "agent.run.start",
+        edition=due.name,
+        mode=mode,
         model=settings.agent_model,
+        effort=options.effort,
         provider=settings.agent_provider,
+        dry_run=dry_run,
     )
-    async for message in query(prompt=_prompt_stream(), options=options):
-        if isinstance(message, AssistantMessage):
-            model_used = message.model or model_used
-            for block in message.content:
-                if isinstance(block, TextBlock):
-                    text_parts.append(block.text)
-        elif isinstance(message, ResultMessage):
-            cost_usd = message.total_cost_usd
-            log.info(
-                "agent.run.result",
-                cost_usd=cost_usd,
-                num_turns=message.num_turns,
-                is_error=message.is_error,
-            )
+    author, review = await _write_and_review(
+        story, options, settings, budget_usd * BUDGET_SHARE, corrections
+    )
 
-    body = extract_body("\n".join(text_parts))
-
-    # Analysis and SQL are separated: the body carries only the analysis
-    # (citing queries by number) and the appendix is built deterministically
-    # from the run_sql log — never from model output. The stem is reserved
-    # against the GCS manifest (the local fs is ephemeral in CI).
+    deck = story.deck(review.in_words())
+    # Read again: this run took minutes, and another one may have published.
+    stem = reserve_stem(today, store.load_manifest())
     query_log = get_query_log()
-    stem = reserve_stem(report_date, store.load_manifest())
-    queries_file = queries_path(stem) if query_log else None
-
-    rendered = render_report(
-        report_date=report_date,
-        model=model_used,
-        body=body,
-        queries_run=len(query_log),
-        cost_usd=cost_usd,
-        ingestion_date_covered=None,
-        queries_file=queries_file,
+    costs = [cost for cost in (author.cost_usd, review.cost_usd) if cost is not None]
+    facts = {
+        "edition": due.name,
+        "mode": mode,
+        "period": f"{coverage.latest_month:%Y-%m}",
+        "loaded_on": coverage.loaded_on.isoformat(),
+        "model": author.model,
+        "cost_usd": round(sum(costs), 4) if costs else None,
+        "queries_run": len(query_log),
+        "reviewed": bool(review.rounds),
+        "review_findings": review.findings,
+        "slides_dropped": len(review.dropped),
+    }
+    files = write_edition(
+        _REPORTS_DIR / "dry-run" if dry_run else _REPORTS_DIR,
+        stem,
+        deck=deck,
+        record={**story.record(deck), "review": review.record()},
+        report=render_report(stem, write_deck(deck), facts),
+        queries=render_queries_appendix(stem, query_log),
+        log_lines=get_run_log_lines(),
     )
-    queries_text = render_queries_appendix(stem, query_log) if query_log else None
-
-    # Local scratch copies first, so a failed upload never loses the run.
-    local_path = write_local_copy(rendered, stem)
-    if queries_text:
-        write_queries_appendix(queries_text, stem)
+    outcome = {**facts, "files": [str(file) for file in files.values()]}
+    attached = [files[key] for key in ("pdf_path", "pptx_path", "queries_path") if key in files]
+    if dry_run:
+        email = files["report_path"].with_suffix(".html")
+        email.write_text(write_mail(story, deck, today, attached).html, encoding="utf-8")
+        return {"dry_run": True, **outcome, "email": str(email)}
 
     entry = publish_run(
         store,
         stem=stem,
-        report_date=report_date,
-        report_text=rendered,
-        body=body,
-        queries_text=queries_text,
-        log_lines=get_run_log_lines() or None,
-        model=model_used,
-        cost_usd=cost_usd,
-        queries_run=len(query_log),
+        report_date=today,
+        files=files,
+        facts={
+            **facts,
+            "titles": [page.slide.title for page in story.pages],
+            "questions": story.questions,
+            "corrections": [batch.id for batch in pending],
+            "retractions": story.retractions,
+        },
     )
 
-    log.info(
-        "agent.run.report_published",
-        bucket=store.bucket_name,
-        report_path=entry["report_path"],
-        local_path=str(local_path),
-        queries_run=len(query_log),
-    )
-
-    # Best-effort by design: the report is already published, so a failed or
+    # Best-effort by design: the edition is already published, so a failed or
     # unconfigured send must not fail the run.
-    email_status = send_report(
-        stem=stem,
-        body=body,
-        report_text=rendered,
-        queries_text=queries_text,
-    )
-
+    email_status = send_report(write_mail(story, deck, today, attached), attached)
     return {
         "bucket": store.bucket_name,
         "report_path": entry["report_path"],
-        "queries_path": entry["queries_path"],
-        "log_path": entry["log_path"],
-        "local_path": str(local_path),
         "email_status": email_status,
-        "queries_run": len(query_log),
-        "cost_usd": cost_usd,
-        "model": model_used,
+        **outcome,
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Gera a edição de insights da SUSEP.")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="gera só as cópias locais em reports/dry-run/: não publica nem envia e-mail",
+    )
+    parser.add_argument(
+        "--edition",
+        choices=list(EDITIONS),
+        help="força uma edição; sem isto, a completa sai quando entra mês novo",
+    )
+    args = parser.parse_args(argv)
     structlog.configure(
         processors=[
             structlog.processors.add_log_level,
@@ -235,7 +228,7 @@ def main() -> int:
         ]
     )
     try:
-        result = asyncio.run(run_agent())
+        result = asyncio.run(run_agent(dry_run=args.dry_run, edition=args.edition))
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

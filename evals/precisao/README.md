@@ -20,7 +20,7 @@ precisa lembrar e aplicar a cada query. No C, é SQL testado, aplicado uma vez n
 a skill existir. O D é o ponto de partida de tudo: o arquivo como a SUSEP
 publica, sem pipeline nenhum.
 
-Fica igual em todos os braços: modelo (`opus`, como o cron semanal), prompt-base,
+Fica igual em todos os braços: modelo e esforço (os do cron semanal), prompt-base,
 tools com descrições neutras, 20 turnos e US$ 1,25 por run (os valores da
 produção), perguntas e formato de resposta. A ordem dos runs é embaralhada com
 semente fixa.
@@ -115,8 +115,8 @@ conhecimento em vários pontos. O harness corrige todos sem mexer nela:
 - o glossário da produção junta bronze, staging e marts: o C recebe só o mart;
 - cada braço só consulta a sua camada (allowlist de dataset nos braços do
   BigQuery, sandbox do DuckDB no D);
-- `setting_sources=None` carrega as configurações do disco no SDK 0.2.82: aqui
-  A, C e D usam `[]`, e B carrega só a skill, num diretório temporário;
+- nada do disco entra: A, C e D usam `setting_sources=[]`, como a produção, e B
+  carrega só a skill, num diretório temporário;
 - as tools internas do Claude Code ficam desligadas, menos a `Skill` no B;
 - o runner remove as variáveis que um Claude Code pai exporta (`CLAUDE_*`,
   `ANTHROPIC_*`, `USE_STAGING_OAUTH`…) e dá a cada run um `CLAUDE_CONFIG_DIR`

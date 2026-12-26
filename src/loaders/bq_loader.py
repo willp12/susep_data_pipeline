@@ -46,6 +46,15 @@ def _fq_table() -> str:
     return f"{s.gcp_project_id}.{s.gcp_bq_dataset_bronze}.{_BRONZE_TABLE_NAME}"
 
 
+def is_loaded(day: date) -> bool:
+    """Whether the table has the dump that was downloaded on ``day``."""
+    client = bigquery.Client(project=get_settings().gcp_project_id)
+    try:
+        return f"{day:%Y%m%d}" in client.list_partitions(_fq_table())
+    except NotFound:
+        return False
+
+
 def _delete_existing_partition(client: bigquery.Client, table_id: str, ingestion_date: date) -> int:
     """Remove any existing rows for ``ingestion_date``. Returns rows deleted."""
     try:

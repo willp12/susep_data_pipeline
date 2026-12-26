@@ -38,7 +38,7 @@ def _print_banner(provider: str, model: str, digest: str) -> None:
 async def _amain() -> int:
     settings = get_settings()
     store = ReportStore()
-    digest = build_history_digest(store=store, max_reports=8)
+    digest = build_history_digest(store.load_manifest(), max_reports=8)
     _print_banner(settings.agent_provider, settings.agent_model, digest)
 
     async with ChatSession(store=store) as session:
@@ -52,7 +52,7 @@ async def _amain() -> int:
             if question.lower() in _EXIT_COMMANDS:
                 break
             if question.lower() == "/reports":
-                print(build_history_digest(store=store))
+                print(build_history_digest(store.load_manifest()))
                 continue
             if question.lower() == "/custo":
                 print(f"custo da sessão: US$ {session.total_cost_usd:.4f}")

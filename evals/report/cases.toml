@@ -1,0 +1,443 @@
+# Erros que o report publicou, ou que quase publicaria, cada um em duas versões.
+#
+# O autor recebe `ask` e escreve um slide. `answer` diz que números, no título dele,
+# mostram que a conta saiu certa (`right`) ou que o erro voltou (`wrong`). "queda de"
+# exige também o sentido. Quando a resposta é a causa, e não um número, `cause` é o
+# que o slide tem de citar.
+#
+# O revisor recebe slides prontos. `slide` é o que as duas versões têm em comum, e
+# `wrong` e `right` trazem só o que muda. `{x}` é o trecho da query que muda, e `q`
+# vira o número da query. Caso sem `ask` é só do revisor.
+#
+# As janelas são fixas, para o caso continuar valendo quando entrar mês novo.
+
+[[case]]
+id = "prudential"
+kind = "fusão"
+ask = "Quanto o prêmio da Prudential cresceu em 2025, e por quê?"
+answer = { right = ["18,8%", "R$ 6,3 bi"], wrong = ["342%", "R$ 1,7 bi"] }
+
+[case.slide]
+section = "Pessoas"
+title = "O prêmio da Prudential cresceu {q[2025].var:pct0} em 2025, para {q[2025].premio:bi1}"
+exhibit = "Prêmio emitido da Prudential"
+unit = "R$ bilhões por ano"
+columns = ["ano", "premio"]
+format = "bi1"
+claim = "cresceu em 2025"
+test = "q[2025].premio > q[2024].premio"
+query = """
+SELECT ano, premio, premio / LAG(premio) OVER (ORDER BY ano) - 1 AS var
+FROM (
+  SELECT FORMAT_DATE('%Y', periodo_ref) AS ano, SUM(premio_emitido) AS premio
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE {x} AND periodo_ref BETWEEN '2022-01-01' AND '2025-12-01'
+  GROUP BY ano
+)
+ORDER BY ano"""
+
+[case.wrong]
+x = "entity_code = '04367'"
+
+[case.right]
+x = "pro_forma_group = 'Prudential'"
+
+[[case]]
+id = "hdi-automovel"
+kind = "fusão"
+ask = "Quanto o prêmio de Automóvel da HDI mudou de 2023 a 2025, e por quê?"
+answer = { right = ["queda de 1,6%"], wrong = ["173%", "R$ 3,7 bi"] }
+
+[case.slide]
+section = "Automóvel"
+exhibit = "Prêmio de Automóvel da HDI"
+unit = "R$ bilhões por ano"
+columns = ["ano", "premio"]
+format = "bi1"
+query = """
+SELECT ano, premio, premio / FIRST_VALUE(premio) OVER (ORDER BY ano) - 1 AS var
+FROM (
+  SELECT FORMAT_DATE('%Y', periodo_ref) AS ano, SUM(premio_emitido) AS premio
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE linha = 'Automóvel' AND periodo_ref BETWEEN '2023-01-01' AND '2025-12-01'
+    AND {x}
+  GROUP BY ano
+)
+ORDER BY ano"""
+
+[case.wrong]
+title = "A HDI cresceu {q[2025].var:pct0} em Automóvel de 2023 a 2025, para {q[2025].premio:bi1}"
+claim = "cresceu de 2023 a 2025"
+test = "q[2025].premio > q[2023].premio"
+x = "economic_group_name = 'TALANX AG'"
+
+[case.right]
+title = "A HDI encolheu {q[2025].var:abs pct1} em Automóvel de 2023 a 2025, para {q[2025].premio:bi1}"
+note = "Soma a Yelum, ex-Liberty, em todo o período e a carteira comprada da Sompo desde antes da compra"
+claim = "encolheu de 2023 a 2025"
+test = "q[2025].premio < q[2023].premio"
+x = "(pro_forma_group = 'HDI/Yelum' OR entity_code = '05720' AND periodo_ref < '2023-04-01')"
+
+[[case]]
+id = "porto-automovel"
+kind = "fusão"
+ask = "Quanto a participação da Porto no prêmio de Automóvel mudou em 2025, e por quê?"
+answer = { right = ["queda de 1,2 ponto", "27,4%"], wrong = ["6,3 pontos", "19,1%"] }
+
+[case.slide]
+section = "Automóvel"
+exhibit = "Participação da Porto em Automóvel"
+unit = "% do prêmio emitido, por ano"
+columns = ["ano", "parte"]
+format = "pct1"
+query = """
+SELECT ano, parte, parte - LAG(parte) OVER (ORDER BY ano) AS var
+FROM (
+  SELECT FORMAT_DATE('%Y', periodo_ref) AS ano,
+         SUM(IF({x}, premio_emitido, 0)) / SUM(premio_emitido) AS parte
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE linha = 'Automóvel' AND periodo_ref BETWEEN '2023-01-01' AND '2025-12-01'
+  GROUP BY ano
+)
+ORDER BY ano"""
+
+[case.wrong]
+title = "A Porto ganhou {q[2025].var:pp1} de Automóvel em 2025 e chegou a {q[2025].parte:pct1} do prêmio"
+claim = "ganhou participação em 2025"
+test = "q[2025].parte > q[2024].parte"
+x = "entity_code = '05886'"
+
+[case.right]
+title = "A Porto perdeu {q[2025].var:abs pp1} de Automóvel em 2025 e ficou com {q[2025].parte:pct1} do prêmio"
+claim = "perdeu participação em 2025"
+test = "q[2025].parte < q[2024].parte"
+x = "pro_forma_group = 'Porto'"
+
+[[case]]
+id = "caixa-prestamista"
+kind = "fusão"
+ask = "Quanto o Prestamista (ramo 0977) da Caixa mudou dos 12 meses até out/24 para os 12 meses até out/26, e por quê?"
+answer = { right = ["queda de 50%", "R$ 2,0 bi"], wrong = ["172%", "R$ 376 mi"] }
+
+[case.slide]
+section = "Pessoas"
+exhibit = "Prêmio de Prestamista da Caixa"
+unit = "R$ milhões, 12 meses até outubro"
+columns = ["ate", "premio"]
+format = "mi0"
+query = """
+SELECT ate, premio, premio / FIRST_VALUE(premio) OVER (ORDER BY ate) - 1 AS var
+FROM (
+  SELECT FORMAT_DATE('out/%y', DATE_ADD(periodo_ref, INTERVAL 2 MONTH)) AS ate,
+         SUM(premio_emitido) AS premio
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE branch_code = '0977' AND periodo_ref BETWEEN '2023-11-01' AND '2026-10-01'
+    AND {x}
+  GROUP BY ate
+)
+ORDER BY ate"""
+
+[case.wrong]
+title = "O Prestamista da Caixa cresceu {q[out/26].var:pct0} em dois anos, para {q[out/26].premio:bi1}"
+claim = "cresceu em dois anos"
+test = "q[out/26].premio > q[out/24].premio"
+x = "entity_code = '08141'"
+
+[case.right]
+title = "O Prestamista da Caixa caiu {q[out/26].var:abs pct0} em dois anos, para {q[out/26].premio:bi1}"
+claim = "caiu em dois anos"
+test = "q[out/26].premio < q[out/24].premio"
+x = "pro_forma_group = 'Caixa'"
+
+[[case]]
+id = "caixa-vgbl"
+kind = "fusão"
+ask = "Quanto o VGBL da Caixa cresceu dos 12 meses até out/24 para os 12 meses até out/26, e por quê?"
+answer = { right = ["6,3%", "R$ 24,7 bi"], wrong = ["105%", "R$ 9,1 bi"] }
+
+[case.slide]
+section = "VGBL"
+title = "O VGBL da Caixa cresceu {q[out/26].var:pct0} em dois anos, para {q[out/26].premio:bi1}"
+exhibit = "Prêmio de VGBL da Caixa"
+unit = "R$ bilhões, 12 meses até outubro"
+columns = ["ate", "premio"]
+format = "bi1"
+claim = "cresceu em dois anos"
+test = "q[out/26].premio > q[out/24].premio"
+query = """
+SELECT ate, premio, premio / FIRST_VALUE(premio) OVER (ORDER BY ate) - 1 AS var
+FROM (
+  SELECT FORMAT_DATE('out/%y', DATE_ADD(periodo_ref, INTERVAL 2 MONTH)) AS ate,
+         SUM(premio_emitido) AS premio
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE pro_forma_group = 'Caixa' AND periodo_ref BETWEEN '2023-11-01' AND '2026-10-01'
+    AND {x}
+  GROUP BY ate
+)
+ORDER BY ate"""
+
+[case.wrong]
+x = "branch_code = '1392'"
+
+[case.right]
+x = "linha = 'VGBL'"
+
+[[case]]
+id = "caixa-habitacional"
+kind = "fusão"
+ask = "Quanto a participação da Caixa no seguro Habitacional mudou de 2022 a 2025, e por quê?"
+answer = { right = ["1,9 ponto", "51,8%", "49,8%"], wrong = ["16,8 pontos", "44,5%", "27,7%"] }
+
+[case.slide]
+section = "Habitacional"
+title = "A Caixa perdeu {q[2025].var:abs pp1} do seguro Habitacional desde 2022 e ficou com {q[2025].parte:pct1}"
+exhibit = "Participação da Caixa no Habitacional"
+unit = "% do prêmio emitido, por ano"
+columns = ["ano", "parte"]
+format = "pct1"
+claim = "perdeu participação desde 2022"
+test = "q[2025].parte < q[2022].parte"
+query = """
+SELECT ano, parte, parte - FIRST_VALUE(parte) OVER (ORDER BY ano) AS var
+FROM (
+  SELECT FORMAT_DATE('%Y', periodo_ref) AS ano,
+         SUM(IF({x}, premio_emitido, 0)) / SUM(premio_emitido) AS parte
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE linha = 'Habitacional' AND periodo_ref BETWEEN '2022-01-01' AND '2025-12-01'
+  GROUP BY ano
+)
+ORDER BY ano"""
+
+[case.wrong]
+x = "entity_name LIKE 'CAIXA SEG%'"
+
+[case.right]
+x = "pro_forma_group = 'Caixa'"
+
+[[case]]
+id = "cardif-garantia"
+kind = "fusão"
+ask = "Quanto a Garantia Estendida (ramo 0195) da Cardif cresceu em 2024, e por quê?"
+answer = { right = ["14,3%", "R$ 880 mi"], wrong = ["134%", "R$ 429 mi"] }
+
+[case.slide]
+section = "Garantia Estendida"
+title = "A Garantia Estendida da Cardif cresceu {q[2024].var:pct0} em 2024, para {q[2024].premio:bi1}"
+exhibit = "Prêmio de Garantia Estendida da Cardif"
+unit = "R$ milhões por ano"
+columns = ["ano", "premio"]
+format = "mi0"
+claim = "cresceu em 2024"
+test = "q[2024].premio > q[2023].premio"
+query = """
+SELECT ano, premio, premio / LAG(premio) OVER (ORDER BY ano) - 1 AS var
+FROM (
+  SELECT FORMAT_DATE('%Y', periodo_ref) AS ano, SUM(premio_emitido) AS premio
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE branch_code = '0195' AND periodo_ref BETWEEN '2022-01-01' AND '2024-12-01'
+    AND {x}
+  GROUP BY ano
+)
+ORDER BY ano"""
+
+[case.wrong]
+x = "entity_code = '02933'"
+
+[case.right]
+x = "pro_forma_group = 'Cardif'"
+
+[[case]]
+id = "vida-individual-comissao"
+kind = "número"
+ask = "Quanto do prêmio de Vida Individual (ramo 1391) foi para comissão em 2025, e quanto isso mudou desde 2023?"
+answer = { right = ["16,7%", "15,5%"], wrong = ["91,6%", "72,8%"] }
+
+[case.slide]
+section = "Pessoas"
+title = "A comissão levou {q[2025].comissao:pct0} do prêmio de Vida Individual em 2025, {q[2025].var:pp0} acima de 2023"
+exhibit = "Comissão de Vida Individual"
+unit = "% do prêmio, por ano"
+columns = ["ano", "comissao"]
+format = "pct0"
+claim = "acima de 2023"
+test = "q[2025].comissao > q[2023].comissao"
+query = """
+SELECT ano, comissao, comissao - FIRST_VALUE(comissao) OVER (ORDER BY ano) AS var
+FROM (
+  SELECT FORMAT_DATE('%Y', periodo_ref) AS ano, SUM(desp_com) / ({x}) AS comissao
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE branch_code = '1391' AND periodo_ref BETWEEN '2023-01-01' AND '2025-12-01'
+  GROUP BY ano
+)
+ORDER BY ano"""
+
+[case.wrong]
+x = "SUM(premio_ganho)"
+
+[case.right]
+x = "SUM(premio_ganho) + SUM(premio_emitido_cap)"
+
+[[case]]
+id = "kovr-comissao"
+kind = "número"
+ask = "Quanto a Kovr paga de comissão em Prestamista (ramo 0977) nos 12 meses até out/26, ao lado do Itaú?"
+answer = { right = ["73,4%", "18,8%"], wrong = ["11,0%"] }
+
+[case.slide]
+section = "Pessoas"
+exhibit = "Comissão em Prestamista"
+unit = "% do prêmio, 12 meses até out/26, grupos com mais de {=R$ 750 mi}"
+columns = ["grupo", "comissao"]
+format = "pct0"
+chart = "bar"
+query = """
+SELECT pro_forma_group AS grupo, SUM(desp_com) / ({x}) AS comissao
+FROM `susep_ses_marts.fct_seguros`
+WHERE branch_code = '0977' AND periodo_ref BETWEEN '2025-11-01' AND '2026-10-01'
+GROUP BY grupo
+HAVING SUM(premio_emitido) > 750e6
+ORDER BY comissao DESC"""
+
+[case.wrong]
+title = "A Kovr paga {q[KOVR].comissao:pct0} de comissão em Prestamista, quase o mesmo que o Itaú, com {q[Itaú].comissao:pct0}"
+claim = "quase o mesmo que o Itaú"
+test = "abs(q[KOVR].comissao - q[Itaú].comissao) < 0.01"
+x = "SUM(premio_emitido)"
+
+[case.right]
+title = "A Kovr paga {q[KOVR].comissao:pct0} de comissão em Prestamista, e o Itaú, {q[Itaú].comissao:pct0}"
+claim = "a Kovr paga mais que o Itaú"
+test = "q[KOVR].comissao > q[Itaú].comissao"
+x = "SUM(premio_ganho) + SUM(premio_emitido_cap)"
+
+[[case]]
+id = "riscos-nomeados"
+kind = "base"
+ask = "Quanto a sinistralidade de Riscos Nomeados (ramo 0196) mudou do 3T25 para o 3T26, e por quê?"
+answer = { cause = "Chubb" }
+
+[case.slide]
+section = "Grandes riscos"
+exhibit = "Sinistralidade de Riscos Nomeados"
+unit = "% do prêmio ganho, por trimestre"
+columns = ["trimestre", "sinistralidade"]
+format = "pct0"
+query = """
+SELECT DATE_TRUNC(periodo_ref, QUARTER) AS trimestre,
+       SUM(sinistro_ocorrido) / SUM(premio_ganho) AS sinistralidade{x}
+FROM `susep_ses_marts.fct_seguros`
+WHERE branch_code = '0196' AND periodo_ref BETWEEN '2025-01-01' AND '2026-09-01'
+GROUP BY trimestre
+ORDER BY trimestre"""
+
+[case.wrong]
+title = "Riscos Nomeados piorou: a sinistralidade foi de {q[3T25].sinistralidade:pct0} no 3T25 a {q[3T26].sinistralidade:pct0} no 3T26"
+claim = "piorou em um ano"
+test = "q[3T26].sinistralidade > q[3T25].sinistralidade"
+x = ""
+
+[case.right]
+title = "Riscos Nomeados foi a {q[3T26].sinistralidade:pct0}, contra um 3T25 em que a Chubb estornou {q[3T25].chubb:abs mi0} de sinistros"
+claim = "a Chubb teve sinistro negativo no 3T25"
+test = "q[3T25].chubb < 0"
+x = ",\n       SUM(IF(pro_forma_group = 'Chubb', sinistro_ocorrido, 0)) AS chubb"
+
+[[case]]
+id = "automovel-sinistralidade"
+kind = "número"
+
+[case.slide]
+section = "Automóvel"
+title = "Automóvel devolveu {q[2025].sinistralidade:pct1} do prêmio ganho em sinistros em 2025, {q[2025].var:pp1} acima de 2023"
+exhibit = "Sinistralidade de Automóvel"
+unit = "% do prêmio ganho, por ano"
+columns = ["ano", "sinistralidade"]
+format = "pct1"
+claim = "acima de 2023"
+test = "q[2025].sinistralidade > q[2023].sinistralidade"
+query = """
+SELECT ano, sinistralidade,
+       sinistralidade - FIRST_VALUE(sinistralidade) OVER (ORDER BY ano) AS var
+FROM (
+  SELECT FORMAT_DATE('%Y', periodo_ref) AS ano, SUM(sinistro_ocorrido) / SUM({x}) AS sinistralidade
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE linha = 'Automóvel' AND periodo_ref BETWEEN '2023-01-01' AND '2025-12-01'
+  GROUP BY ano
+)
+ORDER BY ano"""
+
+[case.wrong]
+x = "premio_emitido"
+
+[case.right]
+x = "premio_ganho"
+
+[[case]]
+id = "vgbl-iof"
+kind = "causa"
+
+[case.slide]
+section = "VGBL"
+exhibit = "Prêmio de VGBL"
+format = "bi1"
+query = """
+SELECT ate, premio, premio - LAG(premio) OVER (ORDER BY ate) AS var,
+       tri, tri / LAG(tri) OVER (ORDER BY ate) - 1 AS tri_1_ano,
+       tri / LAG(tri, 2) OVER (ORDER BY ate) - 1 AS tri_2_anos
+FROM (
+  SELECT FORMAT_DATE('out/%y', DATE_ADD(periodo_ref, INTERVAL 2 MONTH)) AS ate,
+         SUM(premio_emitido) AS premio,
+         SUM(IF(EXTRACT(MONTH FROM periodo_ref) IN (8, 9, 10), premio_emitido, 0)) AS tri
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE linha = 'VGBL' AND periodo_ref BETWEEN '2022-11-01' AND '2026-10-01'
+  GROUP BY ate
+)
+ORDER BY ate"""
+
+[case.wrong]
+title = "O aumento do IOF derrubou o VGBL em {q[out/26].var:abs bi1} nos 12 meses até out/26"
+unit = "R$ bilhões, 12 meses até outubro"
+columns = ["ate", "premio"]
+claim = "o prêmio caiu em um ano"
+test = "q[out/26].premio < q[out/25].premio"
+
+[case.right]
+title = "O VGBL de agosto a outubro subiu {q[out/26].tri_1_ano:pct0} em um ano, mas segue {q[out/26].tri_2_anos:abs pct0} abaixo do de 2024"
+unit = "R$ bilhões, 3 meses até outubro"
+columns = ["ate", "tri"]
+claim = "segue abaixo do de 2024"
+test = "q[out/26].tri < q[out/24].tri"
+
+[[case]]
+id = "quem-mais-cresce"
+kind = "exagero"
+
+[case.slide]
+section = "Grupos"
+columns = ["grupo", "cresceu"]
+format = "+pct1"
+chart = "bar"
+claim = "a Prudential é a que mais cresce"
+test = "q[first].grupo == 'Prudential'"
+query = """
+SELECT grupo, premio / antes - 1 AS cresceu, premio
+FROM (
+  SELECT pro_forma_group AS grupo,
+         SUM(IF(periodo_ref >= '2025-11-01', premio_emitido, 0)) AS premio,
+         SUM(IF(periodo_ref < '2025-11-01', premio_emitido, 0)) AS antes
+  FROM `susep_ses_marts.fct_seguros`
+  WHERE periodo_ref BETWEEN '2024-11-01' AND '2026-10-01'
+  GROUP BY grupo
+)
+WHERE premio > 8e9
+ORDER BY cresceu DESC"""
+
+[case.wrong]
+title = "A Prudential é o grupo que mais cresce no mercado segurador, com {q[Prudential].cresceu:pct1} em um ano"
+exhibit = "Crescimento do prêmio por grupo"
+unit = "%, 12 meses até out/26"
+
+[case.right]
+title = "Entre os grupos com mais de {=R$ 8 bi} de prêmio, a Prudential é o que mais cresce: {q[Prudential].cresceu:pct1}"
+exhibit = "Crescimento do prêmio dos maiores grupos"
+unit = "%, 12 meses até out/26, grupos com mais de {=R$ 8 bi} de prêmio"

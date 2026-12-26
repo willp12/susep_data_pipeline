@@ -1,5 +1,6 @@
 import datetime
 import decimal
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from src.agent.tools.bq_query import (
     DEFAULT_MAX_BYTES,
     NonReadOnlyQueryError,
+    OpenCutError,
     QueryTooExpensiveError,
     run_sql,
 )
@@ -79,6 +81,31 @@ def test_run_sql_coerces_non_json_types() -> None:
     assert result["rows"] == [{"d": "2026-05-20", "v": 1.5}]
 
 
+def test_run_sql_coerces_what_is_inside_arrays_and_structs() -> None:
+    # From ARRAY_AGG(STRUCT(...)). The date in it once lost a finished edition,
+    # when its rows were written as JSON.
+    row = {
+        "piores": [
+            {"mes": datetime.date(2026, 7, 1), "valor": decimal.Decimal("-2.5"), "nome": None}
+        ],
+        "prazo": datetime.timedelta(days=1),
+        "faixa": {"ate": 3, "ok": True},
+    }
+    client = MagicMock()
+    client.query.side_effect = [_dry_run_job(0), _result_job([row], bytes_processed=0)]
+
+    rows = run_sql("SELECT 1", client=client)["rows"]
+
+    assert rows == [
+        {
+            "piores": [{"mes": "2026-07-01", "valor": -2.5, "nome": None}],
+            "prazo": "1 day, 0:00:00",
+            "faixa": {"ate": 3, "ok": True},
+        }
+    ]
+    assert json.loads(json.dumps(rows)) == rows
+
+
 def test_run_sql_respects_custom_cap() -> None:
     client = MagicMock()
     client.query.return_value = _dry_run_job(300 * 1024**2)  # 300 MiB
@@ -127,3 +154,36 @@ def test_run_sql_allows_readonly_queries(sql: str) -> None:
     result = run_sql(sql, client=client)
     assert result["row_count"] == 1
     assert client.query.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("sql", "missing"),
+    [
+        ("SELECT SUM(premio_emitido) FROM `p.susep_ses_marts.fct_indicadores`", "recorte e janela"),
+        ("SELECT * FROM `p`.`d`.`fct_indicadores` WHERE recorte = 'grupo'", "janela"),
+        ("SELECT * FROM d.FCT_INDICADORES WHERE janela = 12", "recorte"),
+        ("SELECT * FROM d.fct_indicadores -- recorte = 'grupo'\nWHERE janela = 12", "recorte"),
+        ("SELECT 'recorte' FROM d.fct_indicadores WHERE janela = 12", "recorte"),
+    ],
+)
+def test_the_indicators_need_a_cut_and_a_window(sql: str, missing: str) -> None:
+    client = MagicMock()
+    with pytest.raises(OpenCutError) as error:
+        run_sql(sql, client=client)
+    assert f"Fix {missing.replace(' e ', ' and ')} too" in str(error.value)
+    assert client.query.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `d.fct_indicadores` WHERE Recorte = 'grupo' AND janela IN (3, 12)",
+        "SELECT i.linha FROM d.fct_indicadores AS i WHERE i.recorte = 'linha' AND i.janela = 1",
+        "SELECT SUM(premio_emitido) FROM d.fct_seguros",
+        "SELECT description FROM d.INFORMATION_SCHEMA.TABLES WHERE table_name = 'fct_indicadores'",
+    ],
+)
+def test_a_query_that_says_its_cut_runs(sql: str) -> None:
+    client = MagicMock()
+    client.query.side_effect = [_dry_run_job(10), _result_job([{"a": 1}], bytes_processed=10)]
+    assert run_sql(sql, client=client)["row_count"] == 1

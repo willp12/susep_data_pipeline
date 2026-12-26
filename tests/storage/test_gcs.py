@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -68,3 +69,15 @@ def test_download_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert dest.read_bytes() == b"data"
     assert sink["bucket"] == "b"
     assert sink["key"] == "raw/x.zip"
+
+
+def test_newest_object_is_the_last_by_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = ["raw/2026-12-15/a_20261215T093242Z.zip", "raw/2026-06-20/a_20260620T223456Z.zip"]
+    client = SimpleNamespace(
+        list_blobs=lambda bucket, prefix: [
+            SimpleNamespace(name=key) for key in keys if key.startswith(prefix)
+        ]
+    )
+    monkeypatch.setattr(gcs, "_client", lambda: client)
+    assert gcs.newest_object("b", "raw/") == f"gs://b/{keys[0]}"
+    assert gcs.newest_object("b", "bronze/") is None

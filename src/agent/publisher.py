@@ -1,23 +1,27 @@
-"""Publish agent outputs to the GCS reports bucket — the source of truth.
+"""Publish an edition to the GCS reports bucket, the source of truth.
 
 Layout in the bucket:
 
-    manifest.json                      # index: one entry per published run
-    reports/2026/2026-06-09.md         # analysis only
-    queries/2026/2026-06-09.sql.md     # SQL appendix
-    logs/2026/2026-06-09.jsonl         # structured run log
+    manifest.json                      # index: one entry per published edition
+    decks/2026/2026-12-28.pptx         # the deck, editable
+    decks/2026/2026-12-28.pdf          # the same pages, for reading
+    decks/2026/2026-12-28.json         # the same content, plus its tests and query rows
+    reports/2026/2026-12-28.md         # the same content as text
+    queries/2026/2026-12-28.sql.md     # SQL appendix
+    logs/2026/2026-12-28.jsonl         # structured run log
 
-The manifest carries the insight titles of every report, so building the
-history digest costs one small GET instead of downloading every report.
-There is exactly one writer (the single agent run), so plain
-read-modify-write on the manifest is safe.
+The manifest carries the titles of every edition, so building the history digest
+costs one small GET instead of downloading them all. Nothing locks it: the
+insights workflow runs one edition at a time, and that is what makes a plain
+read-modify-write safe.
 """
 
 from __future__ import annotations
 
 import json
-import re
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 
 # google-cloud-storage ships no py.typed marker; importing the submodule
@@ -31,11 +35,19 @@ log = structlog.get_logger(__name__)
 
 MANIFEST_PATH = "manifest.json"
 
-_TITLE_RE = re.compile(r"^###\s+(.+)$", re.MULTILINE)
-
-# The report body declares its mode in the executive summary, e.g.
-# "Modo: deep-dive" or "**Modo: novo ângulo.**" (formatting varies by run).
-_MODE_RE = re.compile(r"\bmodo\b[:\s*]+([^\n]+)", re.IGNORECASE)
+# Manifest key -> folder in the bucket, file suffix and content type.
+ARTIFACTS = {
+    "report_path": ("reports", ".md", "text/markdown"),
+    "queries_path": ("queries", ".sql.md", "text/markdown"),
+    "log_path": ("logs", ".jsonl", "application/jsonl"),
+    "pptx_path": (
+        "decks",
+        ".pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    "pdf_path": ("decks", ".pdf", "application/pdf"),
+    "deck_path": ("decks", ".json", "application/json"),
+}
 
 
 class ReportStore:
@@ -62,8 +74,8 @@ class ReportStore:
     def download_text(self, path: str) -> str:
         return str(self._bucket.blob(path).download_as_text())
 
-    def upload_text(self, path: str, text: str, content_type: str = "text/markdown") -> None:
-        self._bucket.blob(path).upload_from_string(text, content_type=content_type)
+    def upload(self, path: str, content: bytes, content_type: str) -> None:
+        self._bucket.blob(path).upload_from_string(content, content_type=content_type)
 
     def load_manifest(self) -> dict[str, Any]:
         if not self.exists(MANIFEST_PATH):
@@ -71,40 +83,14 @@ class ReportStore:
         return dict(json.loads(self.download_text(MANIFEST_PATH)))
 
     def save_manifest(self, manifest: dict[str, Any]) -> None:
-        self.upload_text(
-            MANIFEST_PATH,
-            json.dumps(manifest, ensure_ascii=False, indent=2),
-            content_type="application/json",
-        )
+        text = json.dumps(manifest, ensure_ascii=False, indent=2)
+        self.upload(MANIFEST_PATH, text.encode("utf-8"), "application/json")
 
 
-def report_path(stem: str) -> str:
-    return f"reports/{stem[:4]}/{stem}.md"
-
-
-def queries_path(stem: str) -> str:
-    return f"queries/{stem[:4]}/{stem}.sql.md"
-
-
-def log_path(stem: str) -> str:
-    return f"logs/{stem[:4]}/{stem}.jsonl"
-
-
-def extract_titles(body: str) -> list[str]:
-    """Insight titles (### headers) of a report body, for the manifest."""
-    return [t.strip() for t in _TITLE_RE.findall(body)]
-
-
-def extract_mode(body: str) -> str | None:
-    """Normalized run mode declared in the body: 'deep-dive' | 'novo ângulo'.
-
-    Recorded in the manifest so the next run can alternate deterministically
-    (see history.next_mode). None when the body declares no mode (old reports).
-    """
-    match = _MODE_RE.search(body)
-    if not match:
-        return None
-    return "deep-dive" if "deep" in match.group(1).lower() else "novo ângulo"
+def object_path(artifact: str, stem: str) -> str:
+    """Where one file of an edition lives in the bucket."""
+    folder, suffix, _ = ARTIFACTS[artifact]
+    return f"{folder}/{stem[:4]}/{stem}{suffix}"
 
 
 def reserve_stem(report_date: date, manifest: dict[str, Any]) -> str:
@@ -129,42 +115,25 @@ def publish_run(
     *,
     stem: str,
     report_date: date,
-    report_text: str,
-    body: str,
-    queries_text: str | None,
-    log_lines: list[str] | None,
-    model: str,
-    cost_usd: float | None,
-    queries_run: int,
+    files: Mapping[str, Path],
+    facts: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Upload the run artifacts and append the manifest entry.
+    """Upload the files of one edition, then add it to the manifest.
 
-    Returns the manifest entry. The manifest is re-read here (not reused from
-    reserve time) to keep the read-modify-write window minimal.
+    ``files`` maps manifest keys to local files; what a run didn't produce (a
+    PDF that failed, say) is recorded as null. ``facts`` goes into the entry as
+    it is. The manifest is read again here, so the gap between reading and
+    writing it stays small. Returns the entry.
     """
     entry: dict[str, Any] = {
         "stem": stem,
         "date": report_date.isoformat(),
-        "report_path": report_path(stem),
-        "queries_path": queries_path(stem) if queries_text else None,
-        "log_path": log_path(stem) if log_lines else None,
-        "titles": extract_titles(body),
-        "mode": extract_mode(body),
-        "model": model,
-        "cost_usd": cost_usd,
-        "queries_run": queries_run,
+        **{key: object_path(key, stem) if key in files else None for key in ARTIFACTS},
+        **facts,
         "published_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
-
-    store.upload_text(entry["report_path"], report_text)
-    if queries_text:
-        store.upload_text(entry["queries_path"], queries_text)
-    if log_lines:
-        store.upload_text(
-            entry["log_path"],
-            "\n".join(log_lines) + "\n",
-            content_type="application/jsonl",
-        )
+    for key, file in files.items():
+        store.upload(entry[key], file.read_bytes(), ARTIFACTS[key][2])
 
     manifest = store.load_manifest()
     manifest.setdefault("reports", []).append(entry)
@@ -173,8 +142,6 @@ def publish_run(
     log.info(
         "agent.publish.ok",
         bucket=store.bucket_name,
-        report_path=entry["report_path"],
-        queries_path=entry["queries_path"],
-        log_path=entry["log_path"],
+        paths=[entry[key] for key in files],
     )
     return entry

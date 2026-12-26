@@ -23,7 +23,6 @@ from typing import Any
 import structlog
 from claude_agent_sdk import (
     AssistantMessage,
-    ClaudeAgentOptions,
     ClaudeSDKClient,
     ResultMessage,
     TextBlock,
@@ -31,15 +30,17 @@ from claude_agent_sdk import (
 )
 
 from src.agent.glossary import build_glossary
-from src.agent.history import build_history_digest
-from src.agent.providers import provider_env, require_provider_credentials
+from src.agent.history import build_history_digest, coverage_map
+from src.agent.options import build_agent_options
+from src.agent.proforma import render_portfolio_notes
+from src.agent.providers import require_provider_credentials
 from src.agent.publisher import ReportStore
-from src.agent.sdk_tools import ALLOWED_TOOLS, SERVER_NAME, build_bq_server, tool_gate
+from src.agent.sdk_tools import build_bq_server
 from src.config import Settings, get_settings
+from src.story.corrections import render_corrections
 
 log = structlog.get_logger(__name__)
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "chat.md"
 
 
@@ -66,6 +67,8 @@ def _tool_label(block: ToolUseBlock) -> str:
         return f"run_sql: {sql[:120]}{'…' if len(sql) > 120 else ''}"
     if name == "read_report":
         return f"read_report: {args.get('date', '?')}"
+    if name == "search_reports":
+        return f"search_reports: {args.get('about', '?')}"
     if name in {"describe_table", "sample_rows"}:
         return f"{name}: {args.get('dataset', '?')}.{args.get('table', '?')}"
     return name
@@ -97,11 +100,14 @@ def events_from_message(message: Any) -> list[ChatEvent]:
 def build_chat_system_prompt(store: ReportStore) -> str:
     base = _PROMPT_PATH.read_text(encoding="utf-8")
     glossary = build_glossary()
-    history = build_history_digest(store=store)
+    manifest = store.load_manifest()
     return (
         f"{base}\n\n"
         f"## Glossário (dbt docs)\n\n{glossary}\n\n"
-        f"## Histórico de reports (datas e temas já cobertos)\n\n{history}\n"
+        f"## Fusões e migrações de carteira\n\n{render_portfolio_notes()}\n\n"
+        f"## Correções de edições anteriores\n\n{render_corrections(manifest)}\n\n"
+        f"## Histórico de reports: os últimos\n\n{build_history_digest(manifest)}\n\n"
+        f"## Histórico de reports: o que já foi coberto\n\n{coverage_map(manifest)}\n"
     )
 
 
@@ -118,25 +124,13 @@ class ChatSession:
         require_provider_credentials(self._settings)
         store = store or ReportStore()
 
-        options = ClaudeAgentOptions(
-            model=self._settings.agent_model,
+        # The USD cap covers the WHOLE conversation, not one question.
+        options = build_agent_options(
+            self._settings,
             system_prompt=build_chat_system_prompt(store),
-            mcp_servers={SERVER_NAME: build_bq_server()},
-            allowed_tools=ALLOWED_TOOLS,
-            can_use_tool=tool_gate,
-            permission_mode="default",
+            server=build_bq_server(),
             max_turns=self._settings.chat_max_turns,
-            # Local runs cost nothing and report no usage; for the API the cap
-            # covers the WHOLE conversation, not one question.
-            max_budget_usd=(
-                self._settings.chat_max_budget_usd
-                if self._settings.agent_provider == "anthropic"
-                else None
-            ),
-            env=provider_env(self._settings),
-            cwd=str(_REPO_ROOT),
-            # Don't inherit the repo's CLAUDE.md / settings into the session.
-            setting_sources=None,
+            max_budget_usd=self._settings.chat_max_budget_usd,
         )
         self._client = ClaudeSDKClient(options)
         self.total_cost_usd = 0.0

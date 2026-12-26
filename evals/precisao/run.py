@@ -31,6 +31,7 @@ import claude_agent_sdk
 import structlog
 from claude_agent_sdk import (
     AssistantMessage,
+    EffortLevel,
     ResultMessage,
     SystemMessage,
     TextBlock,
@@ -153,6 +154,10 @@ def _names(items: Any) -> set[str]:
     return names
 
 
+def _plugin_path(plugin: Any) -> str | None:
+    return plugin.get("path") if isinstance(plugin, dict) else None
+
+
 def isolation_problems(init: dict[str, Any] | None, arm: Arm, workspace_name: str) -> list[str]:
     """Everything in the CLI's init message that the arm should not have."""
     if not init:
@@ -171,7 +176,10 @@ def isolation_problems(init: dict[str, Any] | None, arm: Arm, workspace_name: st
     # alcançável. Basta conferir que a skill do experimento chegou ao B.
     if arm.skill and SKILL_NAME not in _names(init.get("skills")):
         problems.append(f"skill {SKILL_NAME} não listada")
-    if plugins := _names(init.get("plugins")):
+    # O CLI traz plugins próprios dentro do binário (path "builtin"); eles estão
+    # em qualquer instalação, a do CI inclusive. Só os de fora são vazamento.
+    external = [p for p in init.get("plugins") or [] if _plugin_path(p) != "builtin"]
+    if plugins := _names(external):
         problems.append(f"plugins carregados: {sorted(plugins)}")
     cwd = str(init.get("cwd") or "")
     if workspace_name not in cwd:
@@ -190,6 +198,7 @@ async def run_one(
     glossary: str,
     transcripts_dir: Path,
     csv_files: Path | None = None,
+    effort: EffortLevel | None = None,
 ) -> dict[str, Any]:
     arm, question = combo.arm, combo.question
     tools: ArmTools | CsvTools
@@ -213,6 +222,7 @@ async def run_one(
         server=server,
         workspace=workspace,
         glossary=glossary,
+        effort=effort,
     )
     record: dict[str, Any] = {
         "run_id": combo.run_id,
@@ -224,6 +234,7 @@ async def run_one(
         "order": order,
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "model_requested": model,
+        "effort": effort,
         "status": "ok",
         "error": None,
     }
@@ -344,6 +355,7 @@ async def main_async(args: argparse.Namespace, scrubbed: list[str]) -> int:
             {
                 "started_at": now.isoformat(timespec="seconds"),
                 "model": args.model,
+                "effort": args.effort,
                 "arms": arms,
                 "questions": qids,
                 "reps": args.reps,
@@ -382,6 +394,7 @@ async def main_async(args: argparse.Namespace, scrubbed: list[str]) -> int:
             glossary=glossary,
             transcripts_dir=transcripts_dir,
             csv_files=csv_files,
+            effort=args.effort,
         )
         spent += float(record.get("cost_usd") or 0)
         with runs_path.open("a", encoding="utf-8") as fh:
@@ -428,7 +441,13 @@ def main() -> int:
     parser.add_argument("--questions", default=",".join(q.qid for q in QUESTIONS))
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--model", default="opus", help="o mesmo alias da produção")
+    parser.add_argument("--model", default="claude-opus-5-6", help="o modelo da produção")
+    parser.add_argument(
+        "--effort",
+        choices=["low", "medium", "high", "xhigh", "max"],
+        default="high",
+        help="esforço de raciocínio (padrão: o da produção)",
+    )
     parser.add_argument("--max-turns", type=int, default=20)
     parser.add_argument("--budget", type=float, default=1.25, help="teto em US$ por run")
     parser.add_argument("--max-total-usd", type=float, default=40.0)

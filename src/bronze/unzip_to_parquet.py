@@ -20,7 +20,8 @@ partition on it cheaply):
         ses_seguros_{YYYYMMDDTHHMMSSZ}.parquet
 
 Two columns added to every row:
-    _ingestion_date   DATE    — run date (UTC), matches Hive prefix
+    _ingestion_date   DATE    — day SUSEP's zip was downloaded (UTC), as in the
+                                key of the zip and in the Hive prefix
     _source_file_name STRING  — "ses_seguros.csv" for now, lets us union
                                 Phase-2 CSVs into a single table later
 
@@ -31,6 +32,7 @@ prefix — BQ external table reads both, dbt handles dedup).
 
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import zipfile
@@ -49,6 +51,14 @@ log = structlog.get_logger(__name__)
 # lowercase; the real zip we downloaded settles the question.
 TARGET_CSV_NAME = "Ses_seguros.csv"
 _CHUNK_SIZE = 1024 * 1024  # 1 MiB
+
+
+def download_day(raw_gcs_uri: str) -> date:
+    """The day in ``gs://…/raw/YYYY-MM-DD/…``, when the pipeline stored the zip."""
+    found = re.search(r"/raw/(\d{4}-\d{2}-\d{2})/", raw_gcs_uri)
+    if not found:
+        raise ValueError(f"no download day in the key of {raw_gcs_uri}")
+    return date.fromisoformat(found[1])
 
 
 def _download_raw_zip(gcs_uri: str, dest: Path) -> None:
@@ -134,7 +144,7 @@ def run_bronze_build(raw_gcs_uri: str) -> dict[str, str | int]:
     """End-to-end bronze build for one raw zip. Returns a summary dict."""
     settings = get_settings()
     run_ts = datetime.now(UTC)
-    ingestion_date = run_ts.date()
+    ingestion_date = download_day(raw_gcs_uri)
 
     with tempfile.TemporaryDirectory(prefix="susep-bronze-") as tmpdir:
         tmp = Path(tmpdir)

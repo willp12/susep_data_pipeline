@@ -16,27 +16,15 @@ COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /uvx /bin/
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# Node 24 + the Claude Code CLI, required by the Agent SDK — mirrors the
-# setup-node/npm steps of insights.yml. The NodeSource apt repo is added
-# directly (signed-by keyring) instead of piping its setup_24.x script to
-# bash, so no unverified remote script runs at build time; the repo pins the
-# major (24.x) while still picking up security patches, and the CLI is pinned
-# exactly, as in CI.
 # ca-certificates is explicit and kept: truststore uses the OS trust store to
 # reach the SUSEP site, and GCP/Anthropic/Brevo calls all ride on TLS.
-# This layer sits BEFORE the dependency/code layers so editing pyproject.toml
-# or src/ never re-downloads Node.
+# LibreOffice turns the deck into a PDF; Liberation Sans and Caladea stand in for
+# Arial and Georgia with the same widths (same packages in insights.yml).
+# No Node here: the Agent SDK runs the native Claude Code CLI that ships inside
+# its wheel, so uv.lock is what pins the CLI version (same in insights.yml).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
-    && install -d -m 0755 /etc/apt/keyrings \
-    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
-       | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
-    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" \
-       > /etc/apt/sources.list.d/nodesource.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends nodejs \
-    && npm install -g @anthropic-ai/claude-code@2.1.201 \
-    && npm cache clean --force \
+    && apt-get install -y --no-install-recommends ca-certificates \
+        libreoffice-impress fonts-liberation fonts-crosextra-caladea \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

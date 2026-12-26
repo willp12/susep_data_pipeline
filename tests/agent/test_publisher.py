@@ -1,35 +1,16 @@
+import json
 from datetime import date
+from pathlib import Path
 
-from src.agent.publisher import (
-    extract_mode,
-    extract_titles,
-    log_path,
-    publish_run,
-    queries_path,
-    report_path,
-    reserve_stem,
-)
+from src.agent.publisher import object_path, publish_run, reserve_stem
 from tests.agent._fakes import FakeStore
 
 
 def test_paths_are_year_partitioned() -> None:
-    assert report_path("2026-06-09") == "reports/2026/2026-06-09.md"
-    assert queries_path("2026-06-09_2") == "queries/2026/2026-06-09_2.sql.md"
-    assert log_path("2026-06-09") == "logs/2026/2026-06-09.jsonl"
-
-
-def test_extract_titles() -> None:
-    body = "## Insights\n### 1. Primeiro\ntexto\n### 2. Segundo\ntexto\n"
-    assert extract_titles(body) == ["1. Primeiro", "2. Segundo"]
-
-
-def test_extract_mode_normalizes_declarations() -> None:
-    # Formatting varies run to run — all observed shapes must normalize.
-    assert extract_mode("Modo: deep-dive\ntexto") == "deep-dive"
-    assert extract_mode("**Modo: novo ângulo.** Pela primeira vez...") == "novo ângulo"
-    assert extract_mode("modo: novo ângulo — dinâmica competitiva") == "novo ângulo"
-    assert extract_mode("Modo: Deep-Dive em Prestamista") == "deep-dive"
-    assert extract_mode("## Sumário\nsem declaração") is None
+    assert object_path("report_path", "2026-06-09") == "reports/2026/2026-06-09.md"
+    assert object_path("queries_path", "2026-06-09_2") == "queries/2026/2026-06-09_2.sql.md"
+    assert object_path("log_path", "2026-06-09") == "logs/2026/2026-06-09.jsonl"
+    assert object_path("pptx_path", "2026-06-09") == "decks/2026/2026-06-09.pptx"
 
 
 def test_reserve_stem_suffixes_same_day_runs() -> None:
@@ -39,66 +20,34 @@ def test_reserve_stem_suffixes_same_day_runs() -> None:
     assert reserve_stem(date(2026, 6, 9), {"reports": []}) == "2026-06-09"
 
 
-def test_publish_run_uploads_artifacts_and_manifest() -> None:
-    store = FakeStore()
-    entry = publish_run(
+def _publish(store: FakeStore, stem: str, folder: Path) -> dict[str, object]:
+    text, deck = folder / "x.md", folder / "x.pptx"
+    text.write_text("sinistralidade", encoding="utf-8")
+    deck.write_bytes(b"\x50\x4b")
+    return publish_run(
         store,
-        stem="2026-06-09",
-        report_date=date(2026, 6, 9),
-        report_text="--- fm ---\ncorpo",
-        body="Modo: deep-dive\n### 1. Achado\ntexto",
-        queries_text="## Query 1\nSELECT 1",
-        log_lines=['{"event": "x"}'],
-        model="sonnet",
-        cost_usd=0.42,
-        queries_run=3,
+        stem=stem,
+        report_date=date.fromisoformat(stem[:10]),
+        files={"report_path": text, "pptx_path": deck},
+        facts={"edition": "curta", "titles": ["Subiu"]},
     )
 
-    assert store.objects["reports/2026/2026-06-09.md"] == "--- fm ---\ncorpo"
-    assert store.objects["queries/2026/2026-06-09.sql.md"] == "## Query 1\nSELECT 1"
-    assert store.objects["logs/2026/2026-06-09.jsonl"] == '{"event": "x"}\n'
 
-    manifest = store.load_manifest()
-    assert [e["stem"] for e in manifest["reports"]] == ["2026-06-09"]
-    assert entry["titles"] == ["1. Achado"]
-    assert entry["mode"] == "deep-dive"
-    assert entry["queries_path"] == "queries/2026/2026-06-09.sql.md"
+def test_publish_uploads_the_files_and_adds_the_entry(tmp_path: Path) -> None:
+    store = FakeStore()
+    entry = _publish(store, "2026-06-09", tmp_path)
+
+    assert store.download_text("reports/2026/2026-06-09.md") == "sinistralidade"
+    assert store.objects["decks/2026/2026-06-09.pptx"] == b"\x50\x4b"
+    assert entry["edition"] == "curta"
+    assert entry["titles"] == ["Subiu"]
+    assert entry["pdf_path"] is None  # this run made none
     assert entry["published_at"]
+    assert store.load_manifest()["reports"] == [json.loads(json.dumps(entry))]
 
 
-def test_publish_run_without_queries_or_logs() -> None:
-    store = FakeStore()
-    entry = publish_run(
-        store,
-        stem="2026-06-09",
-        report_date=date(2026, 6, 9),
-        report_text="corpo",
-        body="sem insights",
-        queries_text=None,
-        log_lines=None,
-        model="sonnet",
-        cost_usd=None,
-        queries_run=0,
-    )
-    assert entry["queries_path"] is None
-    assert entry["log_path"] is None
-    assert "queries/2026/2026-06-09.sql.md" not in store.objects
-
-
-def test_publish_run_appends_to_existing_manifest() -> None:
+def test_publish_appends_to_the_manifest(tmp_path: Path) -> None:
     store = FakeStore()
     for stem in ("2026-06-08", "2026-06-09"):
-        publish_run(
-            store,
-            stem=stem,
-            report_date=date.fromisoformat(stem),
-            report_text="x",
-            body="### 1. T\n",
-            queries_text=None,
-            log_lines=None,
-            model="sonnet",
-            cost_usd=None,
-            queries_run=0,
-        )
-    manifest = store.load_manifest()
-    assert [e["stem"] for e in manifest["reports"]] == ["2026-06-08", "2026-06-09"]
+        _publish(store, stem, tmp_path)
+    assert [e["stem"] for e in store.load_manifest()["reports"]] == ["2026-06-08", "2026-06-09"]

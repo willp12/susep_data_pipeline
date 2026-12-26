@@ -6,9 +6,10 @@ susep_data_pipeline/) and the task image is built from this repo's Dockerfile
 by .github/workflows/deploy.yml.
 
 PARALLEL-RUN STATUS: the original GitHub Actions crons stay active (ingest.yml
-Mon 12:00 UTC, insights.yml Mon 14:00 UTC). Both schedulers run side by side
-until cutover, which is why this DAG runs at 15:00 UTC — 3 h after the GH
-ingest, so the two never overlap. At 15:00 run_pipeline short-circuits on the
+Mon, Tue and Thu 12:17 UTC, insights.yml Mon 14:47 UTC). Both schedulers run
+side by side until cutover, which is why this DAG runs at 15:00 UTC — after the
+time of the GH ingest, which may take up to 90 min. GitHub often starts its crons
+hours late, so either may come first: the second one short-circuits on the
 unchanged SUSEP generation hash (a cheap ~1 min no-op), which is exactly the
 desired behaviour while both schedulers coexist.
 
@@ -17,19 +18,20 @@ produces the weekly report — running both would duplicate the report AND the
 e-mail. Manual validation runs pass {"insights": true} at trigger time.
 
 CUTOVER: remove `schedule:` from ingest.yml and insights.yml in this repo
-(keep workflow_dispatch as a manual fallback), then here: revert the cron to
-"0 12 * * 1" and flip the insights Param default to True.
+(keep workflow_dispatch as a manual fallback), then here: take the cron of
+ingest.yml and flip the insights Param default to True.
 
 Parity with the workflows, step by step, on the same image:
   run_pipeline  = `uv run python -m src.main` (ingest.yml: scrape -> Tier-1
-                  hash pre-check -> download/bronze/load only on change ->
-                  dbt build; e-mails the "new period ingested" notice itself)
+                  hash pre-check -> download/bronze/load of what is behind ->
+                  dbt build; e-mails its notices itself: a failure, a dbt
+                  warning, a new month. Each failed try sends one)
   insights_gate = ShortCircuitOperator on params.insights (see above); a
                   skipped gate is the expected weekly outcome during the
                   parallel-run, and the run stays green
   run_insights  = `dbt parse` (glossary manifest) then `python -m
-                  src.agent.main` (insights.yml: publishes report + SQL
-                  appendix + run log to GCS and e-mails the report)
+                  src.agent.main` (insights.yml: publishes the edition due,
+                  full or short, to GCS and e-mails it)
 The explicit run_pipeline >> run_insights dependency replaces the fragile
 2-hour gap between the two GH crons: the agent runs iff the ingest succeeded.
 
@@ -95,20 +97,16 @@ PIPELINE_ENV = {
 
 # Same env as the insights.yml job: the subscription OAuth token wins over the
 # API key when set (empty = ignored, src/config.py handles the fallback);
-# Opus + US$1.25 budget mirrors the CI-only override (local default stays
-# sonnet/0.75 for cheap test runs).
+# model, effort and the US$3.00 budget mirror the CI-only override (local
+# default stays sonnet/1.50 for cheap test runs).
 INSIGHTS_ENV = {
     "GCP_PROJECT_ID": PROJECT_ID,
     "GCP_BQ_LOCATION": "US",
     "CLAUDE_CODE_OAUTH_TOKEN": "{{ var.value.claude_code_oauth_token }}",
     "ANTHROPIC_API_KEY": "{{ var.value.anthropic_api_key }}",
-    "AGENT_MODEL": "opus",
-    "AGENT_MAX_BUDGET_USD": "1.25",
-    # The agent spawns the Node `claude` CLI, and V8 sizes its default heap
-    # from HOST RAM (4 GB), not the container's cgroup cap — bound it so a
-    # heap spike hits a clean JS OOM instead of tripping mem_limit as an
-    # opaque exit 137 that gets retried twice to no avail.
-    "NODE_OPTIONS": "--max-old-space-size=768",
+    "AGENT_MODEL": "claude-opus-5-6",
+    "AGENT_EFFORT": "high",
+    "AGENT_MAX_BUDGET_USD": "3.00",
     "BREVO_API_KEY": "{{ var.value.brevo_api_key }}",
     "REPORT_EMAIL_TO": "{{ var.value.get('report_email_to', '') }}",
     "REPORT_EMAIL_FROM": "{{ var.value.get('report_email_from', '') }}",
@@ -132,9 +130,8 @@ def _insights_enabled(params: dict) -> bool:
 with DAG(
     dag_id="susep_weekly",
     description="SUSEP SES: scrape -> GCS -> BigQuery -> dbt, then the insights agent.",
-    # Parallel-run: 3 h after the GH Actions ingest cron (Mon 12:00 UTC) so
-    # the two schedulers never overlap; revert to "0 12 * * 1" at cutover
-    # (see docstring).
+    # Parallel-run: well after the time of the GH Actions ingest (Mon 12:17 UTC);
+    # take that cron at cutover (see docstring).
     schedule="0 15 * * 1",  # Mondays 15:00 UTC (~12:00 BRT)
     start_date=pendulum.datetime(2026, 7, 1, tz="UTC"),
     catchup=False,
@@ -161,14 +158,14 @@ with DAG(
 ) as dag:
     # Single task for the whole ingest — download -> GCS -> BQ -> dbt build all
     # happen inside src.main, so no shared volume between containers is needed.
-    # 45 min covers the ~500 MB download + full rebuild on a new period; the
+    # 90 min covers its tries when SUSEP is down or slow (see ingest.yml); the
     # weekly unchanged-hash no-op finishes in ~1 min.
     run_pipeline = DockerOperator(
         task_id="run_pipeline",
         command="uv run python -m src.main",
         environment=PIPELINE_ENV,
         mem_limit="1g",
-        execution_timeout=timedelta(minutes=45),
+        execution_timeout=timedelta(minutes=90),
         **COMMON,
     )
 
@@ -183,8 +180,9 @@ with DAG(
 
     # Mirrors the two insights.yml steps in one container: build the dbt
     # glossary manifest, then run the agent (publishes to GCS + e-mails the
-    # report). The agent is the platform's heaviest consumer (~1 GB peak) —
-    # 1500m keeps its mem_limit honest on the 4 GB VM.
+    # report). This is the platform's heaviest consumer: ~1 GB with one Claude
+    # Code process, and now there are two (author and reviewer) plus LibreOffice.
+    # 2g keeps its mem_limit honest on the 4 GB VM.
     run_insights = DockerOperator(
         task_id="run_insights",
         command=(
@@ -192,8 +190,8 @@ with DAG(
             '&& uv run python -m src.agent.main"'
         ),
         environment=INSIGHTS_ENV,
-        mem_limit="1500m",
-        execution_timeout=timedelta(minutes=30),
+        mem_limit="2g",
+        execution_timeout=timedelta(minutes=60),
         **COMMON,
     )
 

@@ -42,17 +42,17 @@ flowchart LR
 
     subgraph ARM["Armazenamento"]
         S3[("GCS {project}-susep-ses-data<br/>raw zip + parquet")]
-        BRZ[("BigQuery bronze<br/>ses_seguros · dims ·<br/>ingestion_log")]
+        BRZ[("BigQuery bronze<br/>ses_seguros · outras 10 tabelas<br/>do zip · ingestion_log")]
     end
 
     subgraph TRA["Transformação<br/>(dbt build)"]
-        STG[("staging<br/>stg_ses_seguros")]
-        FCT[("marts<br/>fct_seguros + dims<br/>nomes oficiais · CNSeg · premio_emitido")]
+        STG[("staging<br/>views tipadas")]
+        FCT[("marts<br/>fct_seguros + dims →<br/>fct_indicadores → fct_pulso<br/>fct_uf · fct_solvencia ·<br/>fct_provisoes · fct_vgbl")]
     end
 
     subgraph SRV["Serving — analytics"]
         RUN["Agente de insights<br/>semanal, GitHub Actions<br/>(WIF + SA read-only)"]
-        GCS[("GCS reports bucket<br/>reports · queries · logs ·<br/>manifest.json")]
+        GCS[("GCS reports bucket<br/>decks · reports · queries ·<br/>logs · manifest.json")]
         MAIL["E-mail<br/>(Brevo API)"]
         CHAT["Chat analítico<br/>local, multi-turn<br/>(make chat)"]
     end
@@ -67,12 +67,13 @@ flowchart LR
 
     FCT -->|"tools read-only<br/>run_sql ≤ 1 GiB"| RUN
     FCT -->|"tools read-only"| CHAT
-    RUN -->|"análise + SQL + log"| GCS
+    RUN -->|"deck + texto + SQL + log"| GCS
     RUN --> MAIL
-    GCS -.->|"digest do manifest<br/>(continuidade)"| RUN
-    GCS -.->|"digest + read_report"| CHAT
+    GCS -.->|"manifest<br/>(memória)"| RUN
+    GCS -.->|"memória + read_report"| CHAT
 
-    PIPE -.->|"período novo<br/>dispara report"| RUN
+    PIPE -.->|"marts novos<br/>pedem o report"| RUN
+    PIPE -.->|"falha, aviso<br/>ou mês novo"| MAIL
 
     LLM -.- RUN
     LLM -.- CHAT
@@ -80,10 +81,36 @@ flowchart LR
 
 Pontos de desenho:
 
-- **`fct_seguros` é o contrato**: agente e chat leem preferencialmente o fato
-  curado (dedup embutido, nomes oficiais via dims, métricas pré-computadas).
+- **Os marts são o contrato**: cada métrica é definida uma vez, no dbt, e o
+  agente, o revisor e o chat a leem pronta em `fct_indicadores`. Por trás está o
+  fato curado, `fct_seguros` (dedup embutido, nomes oficiais via dims).
+- **Um zip, onze tabelas**: a `ses_seguros` guarda todas as cargas, e as outras
+  dez têm só o zip mais novo. Cada uma dessas tem uma label com o zip de onde
+  veio, e o run carrega as que estão atrasadas (`src/bronze/unzip_tables.py`).
+  Assim, uma tabela que entra na pipeline recebe os dados no run seguinte, sem
+  esperar a SUSEP publicar, e um arquivo com problema não segura os outros.
+- **Arquivo ruim não entra**: a SUSEP reescreve o histórico inteiro a cada zip,
+  então um arquivo cortado mudaria trinta anos de números. Antes de guardar um
+  novo, `src/ingestion/guard.py` o compara com a última carga, mês a mês: nenhum
+  mês pode sumir, nem mudar mais de 5% em linhas ou 10% em algum valor, e o mês
+  novo tem de se parecer com o anterior. Em 25 cargas reais, nenhum mês mudou
+  mais de 1,1% em linhas ou 3,6% em algum valor. Os outros dez arquivos são
+  recusados com menos de 95% das linhas da tabela. A recusa deixa as tabelas como
+  estavam e faz o run falhar. Se a SUSEP de fato refez os dados, rode a ingestão
+  com `--accept-changes`. Depois da carga, o `dbt` confere se nenhuma chave se
+  repete, e avisa de código recente sem nome e de seguradora grande que falta no
+  mês mais novo.
+- **Uma falha se conserta, ou avisa**: o site da SUSEP fica fora do ar por horas
+  ou dias, então a página e o download são tentados de novo por um tempo, e o run
+  inteiro, três vezes por semana. Cada run olha o que falta no bucket, nas tabelas
+  e nos marts, e não o que o anterior fez; assim, termina o que um que falhou
+  deixou pela metade (`src/main.py`). Falha, aviso do `dbt` e mês novo chegam por
+  e-mail. O report também não esconde: a capa e o e-mail dizem quando a SUSEP pode
+  ter dados mais novos, e ele não sai se um build que falhou deixou os marts com
+  partes de duas cargas.
 - **O bucket GCS é a fonte de verdade dos reports** — nada de report no git; o
-  `manifest.json` (datas + títulos) dá memória/continuidade barata aos runs.
+  `manifest.json` (títulos, perguntas em aberto, correções) dá memória barata aos
+  runs.
 - **Mesmo núcleo, dois modos**: o agente semanal (one-shot) e o chat
   (multi-turn) compartilham tools, gate, glossário, histórico e o toggle de
   provider — Claude API ou LM Studio local.
@@ -103,9 +130,8 @@ Trecho do sumário executivo (modo _novo ângulo_):
 > seguros convencional** — e contraiu -18,7% em 2025, com a queda concentrada
 > no segundo semestre.
 
-A cada execução o agente escolhe um modo (aprofundar um fio de um report
-anterior ou abrir um ângulo novo), cita as queries por número e publica análise
-+ apêndice + run log no bucket GCS.
+Este exemplo é de antes do deck de slides: hoje a mesma análise sai em
+PowerPoint editável, PDF e uma versão em texto, com o SQL ainda separado.
 
 ## Setup local
 
@@ -183,60 +209,145 @@ não-interativamente, setar `BOOTSTRAP_ASSUME_YES=1`.
 
 ## Agente de insights
 
-Um agente (Claude Agent SDK) que lê as tabelas do BigQuery e gera um relatório
-semanal de insights de negócio. Os artefatos vão pro **bucket GCS de reports**
-(análise, apêndice de queries e run log) e o report chega por **e-mail** pra
-revisão humana. Roda semanalmente via GitHub Actions (Opus; a base SUSEP
-atualiza ~mensalmente, então cadência diária só re-analisava dado parado);
-nada é commitado no repo.
+Um agente (Claude Agent SDK) que lê as tabelas do BigQuery e escreve um deck de
+insights de negócio, em **PowerPoint editável e PDF**. Os artefatos vão pro
+**bucket GCS de reports** e o deck chega por **e-mail** pra revisão humana. Roda
+às segundas via GitHub Actions (Claude Opus 5.6); nada é commitado no repo.
+
+A SUSEP publica cerca de uma vez por mês, então há duas edições:
+
+| Edição | Quando | Conteúdo |
+| --- | --- | --- |
+| **completa** | assim que um mês novo é carregado | 5 a 9 slides: o mercado, a história do período, os grupos, o que observar |
+| **curta** | às segundas, se a semana não tem outra edição | 2 ou 3 slides que respondem a uma pergunta que o último deck deixou em aberto |
 
 ### Como funciona
 
-- **Fonte preferida:** `susep_ses_marts.fct_seguros` — fato curado (dedup do
-  snapshot mais recente embutido, métricas pré-computadas como `loss_ratio`,
-  particionado por mês). O agente pode descer pro staging/bronze pra drill-down.
+- **Fonte preferida:** `susep_ses_marts.fct_indicadores`, com prêmio,
+  crescimento, participação, posição, sinistralidade (bruta e líquida de
+  resseguro) e comissão do mercado e de cada segmento, linha, ramo e grupo, em
+  janelas de 1, 3 e 12 meses, ao lado da mesma janela um ano antes. O que cada
+  taxa significa está escrito uma vez só, em `dbt/macros/metrics.sql`. Cada
+  recorte e cada janela contém o mercado inteiro, então o `run_sql` recusa a query
+  que não diz qual quer. Para o resto, como uma seguradora ou outra janela, o
+  agente desce para a `fct_seguros`, o fato curado (dedup do snapshot mais recente
+  embutido, particionado por mês), e para staging/bronze.
 - **Nomes determinísticos:** a fct traz `branch_name`, `ramo_group_name`,
   `entity_name` e `economic_group_name` (joins das `dim_*`), pra o agente não
-  inferir rótulos. As dims vêm das tabelas de domínio do SES, carregadas por
-  `uv run python -m src.bronze.unzip_dims <zip>`.
+  inferir rótulos. As dims vêm das tabelas de domínio do SES.
+- **Além de prêmio e sinistro**, quatro marts vindos de outros arquivos do zip:
+  - `fct_uf`: prêmio e sinistro por estado;
+  - `fct_solvencia`: o capital de cada seguradora diante do mínimo regulatório
+    (Resolução CNSP 432/2021);
+  - `fct_provisoes`: provisões técnicas, e quanto delas cabe ao resseguro;
+  - `fct_vgbl`: aportes, resgates, portabilidade e saldo.
+
+  Eles foram conferidos com outra coisa que a SUSEP publica: o prêmio por estado
+  soma o do fato, as provisões somam as dos balanços e o saldo do VGBL fecha com
+  os fluxos. Testes do `dbt` repetem a primeira e a última conferência em todo
+  build.
 - **Taxonomia CNSeg:** além do grupo de ramos SUSEP, a fct traz
   `cnseg_segmento` / `cnseg_grupo_1` / `cnseg_grupo_2` (via `dim_cnseg`), um
   de-para curado mantido no seed `dbt/seeds/cnseg_ramos.csv` — corte de mercado
-  paralelo ao da SUSEP. Atualize re-exportando a aba `De_Para_Ramos`.
-- **Prêmio emitido:** a coluna canônica `premio_emitido` = `premio_de_seguros`
-  + `premio_emitido_cap` (seguros + capitalização). `premio_emitido2` é o campo
-  cru da SUSEP, mantido só pra rastreabilidade.
+  paralelo ao da SUSEP. Atualize re-exportando a aba `De_Para_Ramos`. A coluna
+  `linha` resume tudo em 15 linhas de negócio, pelo nome que as pessoas usam,
+  mais "Demais linhas" para o resto.
+- **Grupos pro forma:** `pro_forma_group` diz quem tem a carteira de cada
+  seguradora hoje e aplica isso a todo o histórico, para uma fusão não virar
+  crescimento (o grupo econômico da SUSEP não acompanha todas as fusões, e um
+  quarto do prêmio fica nos dois grupos residuais dela). Vem de dois seeds
+  mantidos à mão: `dbt/seeds/grupos_pro_forma.csv` (seguradora → grupo) e
+  `dbt/seeds/eventos_carteira.csv` (o que mudou, quando e com que evidência,
+  exposto em `dim_evento_carteira`). Para registrar uma fusão, edite os dois; os
+  testes unitários conferem se eles concordam, e um aviso do `dbt` aponta
+  carteira que some sem evento.
+- **Prêmio e comissão:** a coluna canônica `premio_emitido` =
+  `premio_de_seguros` + `premio_emitido_cap`, o prêmio do regime de
+  capitalização (VGBL e vida com reserva). Esse regime paga comissão mas não tem
+  prêmio ganho, então a taxa de comissão é `desp_com` sobre `premio_ganho` +
+  `premio_emitido_cap`. `premio_emitido2` é o campo cru da SUSEP, mantido só pra
+  rastreabilidade.
 - **Tools (read-only):** `describe_table`, `sample_rows`, `run_sql` (com dry-run
-  obrigatório + cap de ~1 GiB por query) e `read_report`.
-- **Análise separada do SQL:** o corpo do report contém só a análise, citando
-  queries por número (`query_no` retornado pelo `run_sql`). O apêndice
-  `reports/queries/<stem>.sql.md` é montado automaticamente a partir do log de
-  chamadas `run_sql` (incluindo rejeitadas/falhas) — nunca a partir do texto do
-  modelo.
+  obrigatório + cap de ~1 GiB por query), `search_reports` e `read_report`.
+- **Pulso do mercado:** `susep_ses_marts.fct_pulso` compara a sinistralidade, a
+  comissão e o crescimento de cada linha com o que é normal para ela: a mediana
+  das 36 janelas anteriores de 3 meses. Há alerta quando a taxa está a 3 desvios
+  robustos ou mais do normal e a diferença vale R$ 200 milhões ou mais; dos
+  últimos 36 meses, 11 não tiveram nenhum, e o mais agitado teve quatro. Toda
+  edição tem uma página com essa tabela, escrita só por código
+  (`src/story/pulse.py`), e o agente parte dos alertas.
+- **O agente escreve mensagens, o código escreve números** (`src/story/`): um
+  slide chega como mensagem, gráfico e referências a células das queries, como
+  `{q4[last].bruta:pct1}`, e o código as preenche com as linhas do resultado. Um
+  número digitado à mão é recusado, e também um título que diz "caiu" sobre um
+  número que subiu, ou "a maior da série" sem um teste nos dados que prove.
+- **Um segundo agente revisa o deck** (`src/agent/reviewer.py`). Ele vê as páginas
+  prontas, em imagem e em texto, e o SQL por trás delas, mas não o raciocínio do
+  autor. Procura o que o código não enxerga: fusão lida como crescimento, base
+  anormal, causa adivinhada, título que diz demais, gráfico congestionado. Pode
+  consultar as tabelas para tirar uma dúvida. O autor corrige cada ponto ou
+  defende o slide, por até duas rodadas, e o slide que continua recusado não sai.
+  A página de método conta o que a revisão encontrou.
+- **O código desenha os slides** (`src/deck/`): gráficos nativos do PowerPoint,
+  editáveis, com todo texto medido antes de ser desenhado. O LibreOffice gera o
+  PDF.
+- **Todo número tem seu SQL:** as anotações de cada slide trazem as queries por
+  trás dele, a última página lista todas, e o apêndice `<stem>.sql.md` é montado
+  a partir do log de chamadas `run_sql` (incluindo rejeitadas e falhas), nunca a
+  partir do texto do modelo.
 - **Glossário:** as descrições de coluna vêm do `dbt docs` (manifest gerado por
   `dbt parse`), a partir dos `_models.yml`. O `persist_docs` também grava essas
   descrições no BigQuery a cada `dbt build`, então o `describe_table` devolve o
   mesmo texto. Refine-os pra melhorar os insights.
 - **Janela:** foca nos últimos 3 anos de `periodo_ref`.
-- **Guardrails:** gate default-deny (só as tools acima), `max_turns` e
-  `max_budget_usd` (config), além do cap de bytes por query.
+- **Guardrails:** gate default-deny (só as tools acima e as que enviam slides),
+  `max_turns` e `max_budget_usd` (config; a edição curta tem metade, e o revisor
+  tem o seu próprio limite, metade do limite do autor), além do cap de bytes por
+  query. Um run cortado pelo budget ainda publica os slides que terminou, se
+  bastarem para um deck.
 
 ### Memória entre runs (continuidade)
 
-Cada run recebe um **digest** dos reports anteriores (datas + títulos dos
-insights) injetado no prompt, e pode puxar um report inteiro via `read_report`.
-A cada execução o agente escolhe um **modo** (declarado no sumário):
+O prompt de cada run traz três coisas sobre o passado, todas lidas dos títulos no
+**`manifest.json` do bucket** (1 GET barato por run):
 
-- **deep-dive** — aprofunda um fio de um report anterior, ou
+- as **dez últimas edições**, com os títulos e as perguntas que ficaram em
+  aberto;
+- um **mapa do que cada edição já cobriu**: linhas de negócio, assuntos como
+  estados ou solvência, e grupos, começando pelo que está parado há mais tempo.
+  Ele evita que o agente chame de novo o que saiu meses atrás;
+- **o que já foi dito sobre cada linha em alerta**, para a história avançar.
+
+Duas tools alcançam o resto: `search_reports` acha todos os títulos sobre uma
+linha, um grupo ou uma palavra, e `read_report` traz uma edição inteira com o
+SQL. `src/agent/topics.py` tem os nomes que ligam um título a uma linha, a um
+assunto ou a um grupo.
+
+As edições curtas alternam entre dois **modos**:
+
+- **deep-dive** — aprofunda um fio de uma edição anterior, ou
 - **novo ângulo** — investiga algo ainda não coberto.
 
 Repetir um achado com o mesmo enquadramento é proibido; só vale reabordar uma
 métrica se houver informação nova (novo mês, recorte, causa).
 
-O histórico vem do **`manifest.json` do bucket GCS** (datas + títulos; 1 GET
-barato por run), e `read_report` baixa o report do bucket — um report publicado
-fica visível pro run seguinte imediatamente, sem esperar merge de PR. Reports
-antigos do repo entram no bucket via backfill one-off:
+**Correções.** Edição publicada nunca é reescrita. O que ela errou continua nos
+prompts do agente, do revisor e do chat, vindo de duas fontes:
+
+- `src/story/corrections.toml`, escrito à mão. Cada lote sai uma vez, como página
+  do deck seguinte.
+- o manifest, que registra todo slide que corrige uma edição anterior. O slide
+  avisa no topo e cita o achado antigo no rodapé, e o código só aceita palavras
+  que foram mesmo publicadas.
+
+Cada tema corrigido vira também um teste. Um teste do `dbt` guarda o número certo e
+avisa, em toda carga, se ele mudar. E [evals/report](evals/report/README.md) põe os
+mesmos erros, já em slides, na frente do revisor, e refaz ao autor as perguntas que
+as edições antigas responderam mal. Essa parte chama os modelos, então roda à mão,
+antes de trocar de modelo ou de prompt.
+
+Um report publicado fica visível pro run seguinte imediatamente, sem esperar
+merge de PR. Reports antigos do repo entram no bucket via backfill one-off:
 
 ```bash
 uv run python scripts/backfill_reports_to_gcs.py   # idempotente
@@ -244,32 +355,49 @@ uv run python scripts/backfill_reports_to_gcs.py   # idempotente
 
 ### Entrega por e-mail
 
-Depois de publicar no GCS, o run envia o report por e-mail via a API
-transacional do [Brevo](https://www.brevo.com): corpo HTML renderizado da
-análise + os `.md` (report e apêndice de queries) anexados. Configuração via
-env — `BREVO_API_KEY` (Brevo > SMTP & API > API keys), `REPORT_EMAIL_FROM`
-(remetente **verificado** no Brevo, em Senders & IPs) e `REPORT_EMAIL_TO`
-(aceita lista separada por vírgula). Se faltar qualquer um, o envio é
-**pulado** com warning; o envio é best-effort e nunca falha o run (o report já
-está publicado).
+Depois de publicar no GCS, o run envia a edição por e-mail via a API
+transacional do [Brevo](https://www.brevo.com). O e-mail (`src/story/mail.py`) é
+o sumário executivo do deck: a mensagem principal no assunto e três números, cada
+um com a sua mensagem, já testados e revisados como página 2. Abaixo vêm o alerta
+do pulso, as correções, se houver, e o que está em anexo: o PDF, o PowerPoint e o
+SQL. Ele se ajusta ao celular e ao Outlook, que desenha e-mails com o Word.
+
+Configuração via env — `BREVO_API_KEY` (Brevo > SMTP & API > API keys),
+`REPORT_EMAIL_FROM` (remetente **verificado** no Brevo, em Senders & IPs) e
+`REPORT_EMAIL_TO` (aceita lista separada por vírgula). Se faltar qualquer um, o
+envio é **pulado** com warning; o envio é best-effort e nunca falha o run (o
+report já está publicado).
 
 ### Rodar localmente
 
 ```bash
 # Pré-requisitos: ANTHROPIC_API_KEY (ou CLAUDE_CODE_OAUTH_TOKEN, ver abaixo)
-# no .env, CLI do Claude Code instalada e o bucket de reports criado
-npm install -g @anthropic-ai/claude-code
+# no .env e o bucket de reports criado. O CLI do Claude Code vem com o SDK.
+# O LibreOffice só é necessário para o PDF; sem ele o deck sai do mesmo jeito.
 uv run dbt parse --project-dir dbt --profiles-dir dbt   # gera o glossário
-uv run python -m src.agent.main   # publica no GCS + cópia scratch em reports/
+uv run python -m src.agent.main --dry-run   # só escreve em reports/dry-run/, inclusive o e-mail
+uv run python -m src.agent.main             # publica no GCS e envia o e-mail
+uv run python -m src.agent.main --edition completa   # em vez da que cabe hoje
+```
+
+Cada edição deixa estes arquivos no bucket, todos com o nome da data
+(`2026-12-28`, e `_2`, `_3`… para reruns no mesmo dia):
+
+```
+decks/<ano>/<stem>.pptx · .pdf · .json   # o deck, e os dados e testes dele
+reports/<ano>/<stem>.md                  # versão em texto, lida pelos próximos runs e pelo chat
+queries/<ano>/<stem>.sql.md              # o SQL de cada query
+logs/<ano>/<stem>.jsonl                  # run log
+manifest.json                            # índice: títulos, perguntas em aberto, correções
 ```
 
 ## Chat analítico
 
 Um chat multi-turn (`src/chat/`) pra conversar sobre os reports publicados e
-aprofundar temas: o agente recebe o digest do manifest (datas + títulos),
-puxa reports inteiros via `read_report` (com o SQL do apêndice) e roda queries
-novas no BigQuery — mesmas tools, mesmo gate default-deny e mesmo toggle de
-provider (Anthropic ou LM Studio local) do agente semanal.
+aprofundar temas: o agente tem a mesma memória do semanal, acha o que já saiu
+sobre um assunto com `search_reports`, puxa reports inteiros via `read_report`
+(com o SQL do apêndice) e roda queries novas no BigQuery — mesmas tools, mesmo
+gate default-deny e mesmo toggle de provider (Anthropic ou LM Studio local).
 
 ```bash
 make chat-ui     # interface web (Streamlit, http://localhost:8501)
@@ -320,23 +448,31 @@ então o mesmo Agent SDK funciona apontado pra ele — sem API key da Anthropic:
 
 ### Em produção (GitHub Actions)
 
-- **`insights.yml`** — `schedule` **semanal** (segundas 14:00 UTC, ~2h depois
-  do ingest) + `workflow_dispatch`. Roda com `AGENT_MODEL=opus` e budget de
-  US$ 1,25/run (o default local segue sonnet/0,75). Autentica no GCP
+- **`insights.yml`** — `schedule` **semanal** (segundas 14:47 UTC, ~2h depois
+  do ingest) + `workflow_dispatch`, onde dá para pedir uma edição. Roda com
+  `AGENT_MODEL=claude-opus-5-6`, `AGENT_EFFORT=high` e budget de até US$ 3,00
+  por deck completo, mais US$ 1,50 para a revisão, e metade disso na edição curta
+  (o default local segue sonnet/1,50). O modelo é fixado pelo ID completo, e o CLI do Claude Code pelo
+  `uv.lock`, porque vem dentro do pacote do Agent SDK. Autentica no GCP
   via Workload Identity Federation (SA `bq-agent-readonly`: leitura no BQ +
   `objectAdmin` no bucket de reports), roda o agente, **publica no GCS** e envia
   o e-mail. Nada é commitado no repo; as cópias scratch viram artifact do
-  workflow (7 dias) como rede de segurança. Cada disparo gera um report
-  **novo**: o 1º do dia é `YYYY-MM-DD`, reruns ganham sufixo `_2`, `_3`…
-  (reservado no manifest do bucket). Runs sobrepostos são permitidos (sem
-  `cancel-in-progress`).
-- **`ingest.yml`** — `schedule` **semanal** (segundas) + `workflow_dispatch`.
-  Autentica no GCP por **chave JSON** (`GCP_SA_KEY`, a SA de escrita
+  workflow (7 dias) como rede de segurança. Um run por vez (`concurrency`): o
+  manifest do bucket diz qual edição cabe, e o run que encontra a edição da semana
+  já publicada para ali.
+- **`ingest.yml`** — `schedule` às **segundas, terças e quintas** (12:17 UTC; o
+  GitHub costuma começar horas depois) + `workflow_dispatch`. A SUSEP refaz o
+  arquivo às segundas, e os outros dois dias existem para quando o site dela está
+  fora do ar. Autentica no GCP por **chave JSON** (`GCP_SA_KEY`, a SA de escrita
   `susep-ingest`), roda `python -m src.main`
-  (scrape → pré-check barato → ingere só se mudou → `dbt build`). Em período
-  novo: e-mail de aviso (pelo próprio pipeline) + dispara o `insights.yml`.
-  Um ingest por vez (`concurrency`), pois escreve no GCS/BQ e reconstrói os
-  marts.
+  (scrape → pré-check barato → ingere só se mudou → `dbt build`). Sem arquivo
+  novo, o `dbt build` ainda roda se o projeto dbt mudou desde o último, então um
+  modelo ou seed mergeado chega aos marts em poucos dias. Manda por e-mail o que
+  precisa de uma pessoa (veja *Uma falha se conserta*, acima), e nada num run
+  comum. Sempre que os marts são refeitos, dispara o `insights.yml`, que decide se
+  cabe uma edição. Um ingest por vez (`concurrency`), pois escreve no GCS/BQ e
+  reconstrói os marts. O disparo manual tem a opção `accept_changes`, para um
+  arquivo que foi recusado e está certo.
 - **`ci.yml`** — em push/PR: ruff + mypy + pytest + scan de segredos (gitleaks).
 - **Secrets/vars necessários:** secrets `ANTHROPIC_API_KEY` (ou
   `CLAUDE_CODE_OAUTH_TOKEN` — cobra na assinatura, ver abaixo),
@@ -364,7 +500,8 @@ susep-ses-pipeline/
 ├── infra/                        # Terraform (datasets, buckets, SAs, IAM, WIF)
 ├── scripts/
 │   ├── bootstrap/                # provisionamento residual (APIs + ingestion_log)
-│   └── backfill_reports_to_gcs.py
+│   ├── backfill_reports_to_gcs.py
+│   └── deck_font_widths.py       # regenera as larguras com que o motor de slides mede texto
 ├── src/
 │   ├── main.py                   # entrypoint da pipeline de ingestão
 │   ├── config.py                 # carrega env vars
@@ -372,14 +509,17 @@ susep-ses-pipeline/
 │   ├── bronze/                   # unzip → parquet
 │   ├── storage/                  # GCS object I/O (upload/download/parse gs://)
 │   ├── loaders/                  # GCS → BigQuery (load_table_from_uri)
-│   ├── state/                    # ingestion_log
+│   ├── state/                    # ingestion_log, versão dos marts
 │   ├── agent/                    # agente de insights (tools, glossário, histórico, prompt)
+│   ├── story/                    # slides que o agente envia: referências, testes, correções
+│   ├── deck/                     # motor de slides: spec do deck → .pptx editável → PDF
 │   └── chat/                     # chat analítico multi-turn (CLI + Streamlit)
 ├── dbt/
-│   ├── models/                   # staging (view) + marts (fct_seguros + dims)
-│   ├── seeds/                    # cnseg_ramos.csv (de-para de ramos CNSeg)
-│   └── macros/                   # br_to_numeric, generate_schema_name
+│   ├── models/                   # staging (views tipadas) + marts (fatos, indicadores, pulso + dims)
+│   ├── seeds/                    # de-para de ramos CNSeg, grupos pro forma, eventos de carteira
+│   └── macros/                   # definições das métricas, br_to_numeric, generate_schema_name
 ├── reports/                      # scratch local do run (fonte de verdade = bucket GCS)
+├── evals/                        # avaliações dos agentes, à mão e fora do CI (precisao, report)
 ├── tests/                        # espelha src/ (pytest + fakes; sem rede/creds)
 └── pyproject.toml
 ```
@@ -400,17 +540,16 @@ integration contract.
   `GCP_WIF_PROVIDER`/`GCP_AGENT_SA` *secrets* that belong to `insights.yml`.
 - **DAG** — `dags/susep.py`: `run_pipeline >> insights_gate >> run_insights`,
   both tasks on the same image (`uv run python -m src.main`; then `dbt parse`
-  + `python -m src.agent.main`). The explicit dependency replaces the fragile
-  2-hour gap between the two GitHub Actions crons: the agent runs iff the
-  ingest succeeded.
+  + `python -m src.agent.main`). The explicit dependency replaces the 2-hour gap
+  between the two GitHub Actions crons: the agent runs iff the ingest succeeded.
 - **Parallel-run status** — the GitHub Actions crons (`ingest.yml`,
   `insights.yml`) remain the production schedulers for now. The DAG runs
-  Mondays **15:00 UTC** (3 h after the GH ingest, so the two never overlap);
-  its ingest no-ops cheaply on the unchanged SUSEP hash, and the insights task
+  Mondays **15:00 UTC**, ~3 h after the time of the GH ingest; whichever comes
+  second no-ops cheaply on the unchanged SUSEP hash. The insights task
   defaults **off** (`params.insights=false`) so the weekly report and e-mail
   aren't duplicated — manual validation runs pass `{"insights": true}`. At
   cutover: remove `schedule:` from both workflows (keep `workflow_dispatch`
-  as a fallback), revert the DAG cron to `0 12 * * 1` and flip the insights
+  as a fallback), give the DAG the cron of `ingest.yml` and flip the insights
   default to `true`.
 - **Secrets** — resolved at runtime from GCP Secret Manager through the
   Airflow secrets backend (`{{ var.value.anthropic_api_key }}`,

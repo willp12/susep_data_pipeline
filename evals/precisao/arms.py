@@ -5,9 +5,9 @@ do zip da SUSEP, com SQL no DuckDB (ver csvtools.py).
 
 O isolamento é o ponto: nada entra no agente além do que o braço prevê.
 
-* Disco: a produção passa ``setting_sources=None``, que no SDK 0.2.82 carrega
-  as configurações de usuário, projeto e local. Aqui, A, C e D usam ``[]`` e B
-  carrega só "project", num diretório temporário que contém apenas a skill.
+* Disco: como na produção (``src/agent/options.py``), A, C e D usam
+  ``setting_sources=[]``. B carrega só "project", num diretório temporário que
+  contém apenas a skill.
   ``CLAUDE_CONFIG_DIR`` aponta para um diretório vazio, como a home do runner
   do CI.
 * Tools: as internas do Claude Code ficam desligadas (``tools=[]``), menos a
@@ -28,6 +28,7 @@ from typing import Any, Literal
 from claude_agent_sdk import (
     CanUseTool,
     ClaudeAgentOptions,
+    EffortLevel,
     PermissionResult,
     PermissionResultAllow,
     PermissionResultDeny,
@@ -38,6 +39,7 @@ from evals.precisao.csvtools import CSV_ALLOWED_TOOLS, CSV_FILES, CSV_SERVER_NAM
 from evals.precisao.prompts import csv_system_prompt, system_prompt
 from evals.precisao.questions import ANSWER_SCHEMA
 from evals.precisao.tools import ALLOWED_TOOLS, SERVER_NAME
+from src.agent.options import ALWAYS_ON_TOOLS, UNATTENDED_ENV
 from src.agent.providers import provider_env
 from src.config import Settings
 
@@ -45,9 +47,6 @@ SKILL_NAME = "susep-bronze"
 SKILL_SOURCE = Path(__file__).resolve().parent / "skill" / SKILL_NAME / "SKILL.md"
 # Tool interna do CLI que entrega a resposta quando há output_format.
 STRUCTURED_OUTPUT_TOOL = "StructuredOutput"
-# Tools que o CLI 2.1.142 carrega mesmo com tools=[] (recursos da conta por
-# assinatura). O gate já as negaria; tirá-las deixa o contexto dos braços limpo.
-ALWAYS_ON_TOOLS = ("Monitor", "PushNotification", "RemoteTrigger")
 
 BRONZE_TABLES = (
     "ses_seguros",
@@ -172,11 +171,17 @@ def build_options(
     server: Any,
     workspace: Workspace,
     glossary: str | None,
+    effort: EffortLevel | None = None,
 ) -> ClaudeAgentOptions:
     allowed = [*arm.tool_names, STRUCTURED_OUTPUT_TOOL, *(["Skill"] if arm.skill else [])]
-    env = {**provider_env(settings), "CLAUDE_CONFIG_DIR": str(workspace.config_dir)}
+    env = {
+        **provider_env(settings),
+        **UNATTENDED_ENV,
+        "CLAUDE_CONFIG_DIR": str(workspace.config_dir),
+    }
     return ClaudeAgentOptions(
         model=model,
+        effort=effort,
         system_prompt=arm.prompt(settings, glossary),
         mcp_servers={arm.server_name: server},
         strict_mcp_config=True,

@@ -1,0 +1,97 @@
+# Corrections to editions already published.
+#
+# Each batch becomes one page of the first edition that goes out after it is
+# added here, and the manifest remembers which batches were printed. Published
+# editions stay as they are. Every figure was recomputed on the marts before it
+# was written down; `method` says how. {editions} is the number of editions.
+
+[[batch]]
+id = "2026-12-fusoes"
+title = "Correção: {editions} edições leram fusões como crescimento ou erraram a base da comissão"
+note = "Pro forma: o grupo atual aplicado a toda a série, com as carteiras migradas somadas à sucessora."
+method = """
+Cada comparação foi refeita com premio_emitido por pro_forma_group em fct_seguros, na mesma janela \
+da edição original (HDI/Yelum: premio_direto, como na edição, com a carteira de automóvel da Sompo \
+até mar/23, antes de ela ir para a HDI). Kovr: desp_com dividida por \
+premio_ganho, em vez de premio_emitido, no ramo 0977, 12 meses até out/26. Vida Individual: \
+desp_com dividida por premio_ganho mais premio_emitido_cap, em vez de só premio_ganho, no ramo \
+1391, em 2023 e em jan-fev/26; o quadro 2 da SUSEP não tem prêmio ganho no regime de \
+capitalização, e o quadro 8 traz a despesa comercial dos dois regimes juntos. As fusões estão em \
+dim_evento_carteira, com a evidência de cada uma."""
+
+[[batch.items]]
+topic = "Caixa, VGBL"
+said = "+105% em dois anos"
+shown = "+6%, para R$ 26,3 bi"
+why = "Mudou do ramo 0994 para o 1392; o mercado caiu 23%"
+editions = ["2026-08-31", "2026-10-26", "2026-10-26_2", "2026-11-02_2", "2026-11-09", "2026-12-15"]
+
+[[batch.items]]
+topic = "Caixa, Prestamista"
+said = "+172% em dois anos"
+shown = "−50%, para R$ 1,0 bi"
+why = "Incorporou a XS2, do próprio grupo, em set/24"
+editions = ["2026-09-28", "2026-11-09", "2026-12-21"]
+
+[[batch.items]]
+topic = "Caixa, Vida em Grupo"
+said = "+99% de 2023 a 2025"
+shown = "−6%, para R$ 1,9 bi"
+why = "Faltou somar a carteira da XS2 antes de set/24"
+editions = ["2026-05-26", "2026-06-19", "2026-09-21_2", "2026-11-09_2"]
+
+[[batch.items]]
+topic = "Caixa, Habitacional"
+said = "−16 pontos de participação"
+shown = "−2 pontos, para 50%"
+why = "A XS3, tratada como rival, é da Caixa com a Tokio Marine"
+editions = ["2026-06-12", "2026-07-05", "2026-07-27_2", "2026-08-03", "2026-12-08"]
+
+[[batch.items]]
+topic = "Caixa, Vida do Produtor Rural"
+said = "Estreou em 2024 e desistiu"
+shown = "Já emitia R$ 342 mi em 2023"
+why = "Também era da XS2; o mesmo vale para Microsseguros"
+editions = ["2026-06-22", "2026-06-25", "2026-07-13", "2026-07-13_2", "2026-09-14"]
+
+[[batch.items]]
+topic = "Prudential"
+said = "+519% em 2025"
+shown = "+19%, para R$ 7,5 bi"
+why = "Duas seguradoras do grupo viraram uma em nov/24"
+editions = ["2026-06-09", "2026-06-21", "2026-06-22", "2026-08-31"]
+
+[[batch.items]]
+topic = "HDI/Yelum, Automóvel"
+said = "+171% de 2023 a 2025"
+shown = "−2%, para R$ 10,2 bi"
+why = "Em 2023 faltaram a Liberty, hoje Yelum, e a carteira da Sompo"
+editions = ["2026-05-25_2", "2026-06-14"]
+
+[[batch.items]]
+topic = "Porto, Automóvel"
+said = "+8 pontos, com a Liberty"
+shown = "−1 ponto, para 26%"
+why = "Emite as apólices da Azul; quem comprou a Liberty foi a HDI"
+editions = ["2026-05-22_2", "2026-06-24"]
+
+[[batch.items]]
+topic = "Cardif, Garantia Estendida"
+said = "+134% em 2024"
+shown = "+14%, para R$ 1,0 bi"
+why = "Passou a emitir a carteira da Luizaseg em ago/23"
+editions = ["2026-07-08"]
+
+[[batch.items]]
+topic = "Vida Individual, comissão"
+said = "95% do prêmio, +22 pontos"
+shown = "18%, +3 pontos desde 2023"
+why = "Faltou somar o prêmio do regime de capitalização, 81% do total"
+editions = ["2026-05-22", "2026-05-26", "2026-08-31"]
+
+[[batch.items]]
+topic = "Kovr, Prestamista"
+said = "Comissão de 11%, igual à do Itaú"
+shown = "73%, contra 19% do Itaú"
+why = "O certo é dividir pelo prêmio ganho, não pelo emitido"
+editions = ["2026-12-21"]

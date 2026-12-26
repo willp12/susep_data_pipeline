@@ -16,6 +16,10 @@
    entity_name, economic_group_name (e.g. 01225 → "INDEPENDENTE",
    99999 → "OUTROS GRUPOS").
 
+   `pro_forma_group` is the group that holds the insurer's book today, applied
+   to the whole history (see dim_entidade). It is the one to rank and compare
+   over time, and the only label that is never NULL.
+
    Materialised as a partitioned table (by competence month) so agent queries
    scan kilobytes, not the ~600 MB bronze snapshot.
 #}
@@ -63,9 +67,6 @@ agg as (
         sum(conveniodpvat)                         as conveniodpvat,
         sum(consorciosefundos)                     as consorciosefundos,
 
-        -- Loss ratio = incurred claims / earned premium. SAFE_DIVIDE guards /0.
-        safe_divide(sum(sinistro_ocorrido), sum(premio_ganho)) as loss_ratio,
-
         max(_ingestion_date)                       as _ingestion_date
 
     from current_snapshot
@@ -74,7 +75,11 @@ agg as (
 
 select
     a.*,
-    -- Canonical "prêmio emitido" = insurance premium + capitalization premium.
+    -- SUSEP has reported incurred claims only since December 2013. The zeros
+    -- before that aren't a loss ratio of 0%.
+    if(a.periodo_ref >= '2013-12-01', {{ loss_ratio() }}, null) as loss_ratio,
+    -- Canonical "prêmio emitido" = premium of the risk regime + premium of the
+    -- capitalisation regime (VGBL and life policies that build a reserve).
     -- COALESCE so a row carrying only one segment isn't nulled out. The raw
     -- SUSEP field premio_emitido2 stays above for traceability.
     coalesce(a.premio_de_seguros, 0) + coalesce(a.premio_emitido_cap, 0) as premio_emitido,
@@ -86,8 +91,11 @@ select
     c.cnseg_segmento,
     c.cnseg_grupo_1,
     c.cnseg_grupo_2,
+    coalesce(c.linha, 'Demais linhas') as linha,
+    coalesce(c.segmento, 'Danos')      as segmento,
     e.entity_name,
-    ge.economic_group_name
+    ge.economic_group_name,
+    coalesce(e.pro_forma_group, a.entity_code) as pro_forma_group
 from agg as a
 left join {{ ref('dim_ramo') }}            as r  on r.branch_code = a.branch_code
 left join {{ ref('dim_grupo_ramo') }}      as gr on gr.ramo_group_code = substr(a.branch_code, 1, 2)

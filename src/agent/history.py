@@ -1,66 +1,128 @@
-"""Report history — gives the agent continuity across runs.
+"""What earlier editions said: the memory of the agents.
 
-Published reports live in the GCS reports bucket (see ``publisher``), not in
-the repo. The always-injected digest is built from ``manifest.json`` alone
-(dates + insight titles — one small GET); the full text of any prior report is
-fetched on demand via the ``read_report`` tool.
-
-Unlike the old repo-folder history, a published report is visible to the very
-next run — there is no PR-merge lag.
+Everything here but ``read_report`` comes from the titles and questions in
+``manifest.json``, one small GET. The prompt always carries the latest editions
+in full (``build_history_digest``), a map of what every edition covered
+(``coverage_map``) and all that was said on the lines in alert
+(``earlier_on``). The agent looks up the rest with ``search_reports`` and
+``read_report``, which are tools.
 """
 
 from __future__ import annotations
 
 import re
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from src.agent.publisher import ReportStore
+from src.agent.topics import LINES, SUBJECTS, groups_in, topics_in
+from src.story.text import plain
 
 # Matches YYYY-MM-DD and same-day reruns YYYY-MM-DD_2, _3, …
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d+)?$")
 
 _NO_HISTORY = "(Nenhum report anterior — este é o primeiro. Faça um baseline amplo do mercado.)"
 
+_MOST_FOUND = 60  # titles a search answers with
+_MOST_ON_ALERT = 12  # titles on each line in alert
 
-def next_mode(manifest: dict[str, Any]) -> str:
-    """Deterministic 1:1 mode alternation: 'deep-dive' | 'novo ângulo'.
+
+def next_mode(manifest: Mapping[str, Any]) -> str:
+    """Mode of a short edition, alternating 1:1: 'deep-dive' | 'novo ângulo'.
 
     The model, left to choose, picked "novo ângulo" in 12/12 observed runs and
     never exercised read_report — so the pipeline assigns the mode instead.
-    The last published report's mode (recorded in the manifest by
-    publisher.extract_mode) flips the next one; entries without a mode (old
-    reports) count as non-deep-dive, so the alternation bootstraps into a
-    deep-dive. An empty manifest means first report ever → broad baseline.
+    The last published edition's mode flips the next one. A full deck
+    ("panorama") counts as non-deep-dive, so the short edition that follows
+    deepens something from it.
     """
-    entries = sorted(manifest.get("reports", []), key=lambda e: str(e["stem"]))
+    entries = _latest_first(manifest)
     if not entries:
         return "novo ângulo"
-    return "novo ângulo" if entries[-1].get("mode") == "deep-dive" else "deep-dive"
+    return "novo ângulo" if entries[0].get("mode") == "deep-dive" else "deep-dive"
 
 
-def build_history_digest(
-    *,
-    store: ReportStore | None = None,
-    # ~2.5 months of memory at the weekly cadence. Run logs show the agent
-    # never deep-dives past reports (read_report unused), so deep history only
-    # inflates the system prompt (~160 tokens/report per turn).
-    max_reports: int = 10,
-) -> str:
-    """Build a compact markdown digest of recent reports' insight titles."""
-    target_store = store or ReportStore()
-    entries = target_store.load_manifest().get("reports", [])
-    entries = sorted(entries, key=lambda e: str(e["stem"]), reverse=True)[:max_reports]
+def _latest_first(manifest: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return sorted(manifest.get("reports", []), key=lambda e: str(e["stem"]), reverse=True)
 
+
+def build_history_digest(manifest: Mapping[str, Any], max_reports: int = 10) -> str:
+    """The latest editions, about two months of them: titles and questions left open."""
     blocks: list[str] = []
-    for entry in entries:
+    for entry in _latest_first(manifest)[:max_reports]:
         titles = entry.get("titles") or []
         if not titles:
             continue
-        lines = [f"### {entry['stem']}"]
+        edition = f" ({entry['edition']})" if entry.get("edition") else ""
+        lines = [f"### {entry['stem']}{edition}"]
         lines.extend(f"- {title}" for title in titles)
+        lines.extend(f"- Em aberto: {question}" for question in entry.get("questions") or [])
         blocks.append("\n".join(lines))
 
     return "\n\n".join(blocks) if blocks else _NO_HISTORY
+
+
+def _titles(manifest: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Every title ever published, with its edition, the latest first."""
+    return [
+        (str(entry["stem"]), title)
+        for entry in _latest_first(manifest)
+        for title in entry.get("titles") or ()
+    ]
+
+
+def coverage_map(manifest: Mapping[str, Any]) -> str:
+    """Every line and subject, the one left alone for longest first, then the groups."""
+    topics: dict[str, list[tuple[str, str]]] = {topic: [] for topic in LINES | SUBJECTS}
+    groups: dict[str, list[str]] = defaultdict(list)
+    for stem, title in _titles(manifest):
+        for topic in topics_in(title):
+            topics[topic].append((stem, title))
+        for group in groups_in(title):
+            groups[group].append(stem)
+    rows = []
+    for topic, found in sorted(topics.items(), key=lambda item: item[1][:1]):
+        if not found:
+            rows.append(f"- {topic}: nunca")
+            continue
+        editions, (latest, title) = len({stem for stem, _ in found}), found[0]
+        rows.append(f"- {topic}: edições {editions}, a última {latest}, “{title}”")
+    named = sorted(((len(set(stems)), stems[0], group) for group, stems in groups.items()))
+    ranking = "; ".join(f"{group} {count} ({latest})" for count, latest, group in named[::-1])
+    return "\n".join([*rows, "", f"Grupos, em quantas edições e a última: {ranking or 'nenhum'}"])
+
+
+def titles_about(manifest: Mapping[str, Any], subject: str) -> list[str]:
+    """Every title on a line, a group or a word, the latest first."""
+    topics = topics_in(subject) | groups_in(subject)
+    word = plain(subject)
+    return [
+        f"{stem}: {title}"
+        for stem, title in _titles(manifest)
+        if (topics <= topics_in(title) | groups_in(title) if topics else word in plain(title))
+    ]
+
+
+def earlier_on(manifest: Mapping[str, Any], lines: Iterable[str]) -> str:
+    """What was already said on each of these lines."""
+    blocks = []
+    for line in dict.fromkeys(lines):
+        titles = titles_about(manifest, line)
+        shown = [f"- {title}" for title in titles[:_MOST_ON_ALERT]]
+        if left := len(titles) - len(shown):
+            shown.append(f"- (mais {left}, em `search_reports`)")
+        blocks.append("\n".join([f"**{line}**", *(shown or ["- nada ainda"])]))
+    return "\n\n".join(blocks)
+
+
+def search_reports(subject: str, *, store: ReportStore | None = None) -> str:
+    """The answer of the tool: titles on a subject, or that there are none."""
+    titles = titles_about((store or ReportStore()).load_manifest(), subject)
+    if not titles:
+        return f"no title mentions {subject}"
+    listing = "\n".join(titles[:_MOST_FOUND])
+    return f"{len(titles)} found, the latest first\n{listing}"
 
 
 def read_report(report_date: str, *, store: ReportStore | None = None) -> str:

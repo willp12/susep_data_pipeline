@@ -13,6 +13,7 @@ def _seed(store: FakeStore) -> None:
                     "report_path": "reports/2026/2026-05-23.md",
                     "queries_path": None,
                     "titles": ["1. Crise em Marítimos Cascos"],
+                    "retractions": [{"edition": "2026-05-22", "said": "um", "shown": "dois"}],
                 }
             ]
         }
@@ -28,6 +29,14 @@ def test_system_prompt_injects_history_and_glossary() -> None:
     # ...plus the manifest digest and a glossary section (fallback or real).
     assert "Crise em Marítimos Cascos" in prompt
     assert "## Glossário (dbt docs)" in prompt
+    # ...and the mergers and corrections, so an old mistake isn't repeated.
+    assert "## Fusões e migrações de carteira" in prompt
+    assert "incorpora a XS2" in prompt
+    assert "## Correções de edições anteriores" in prompt
+    assert "Prudential: foi publicado" in prompt
+    assert "A edição 2026-05-22 publicou “um”" in prompt
+    # ...and what every report covered, not only the latest.
+    assert "- Demais linhas: edições 1, a última 2026-05-23" in prompt
 
 
 def test_events_from_assistant_message() -> None:
