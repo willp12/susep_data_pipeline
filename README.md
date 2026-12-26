@@ -293,7 +293,9 @@ SUSEP publishes about once a month, so there are two editions:
   an abnormal base, a guessed cause, a title that says too much, a crowded
   chart. It can query the tables to settle a doubt. The author fixes each point
   or defends the slide, for up to two rounds, and a slide still refused after
-  that doesn't go out. The method page says what the review found.
+  that doesn't go out. If the fix of a small point makes a slide worse, the deck
+  goes back to the version the reviewer had accepted. The method page says how
+  many points came up and how many the author settled.
 - **Slides are drawn by code** (`src/deck/`): native PowerPoint charts, editable
   in place, with every text measured before it is drawn. LibreOffice makes the
   PDF.

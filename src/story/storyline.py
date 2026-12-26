@@ -116,6 +116,17 @@ class Storyline:
         """Forget the summary: it was written for other slides."""
         self._closing = None
 
+    def checkpoint(self) -> Callable[[], None]:
+        """Remember the deck as it is now. What comes back returns to it."""
+        pages, drafts, rejected = dict(self._pages), dict(self._drafts), set(self._rejected)
+        closing = self._closing
+
+        def undo() -> None:
+            self._pages, self._drafts, self._rejected = pages, drafts, rejected
+            self._closing = closing
+
+        return undo
+
     def close(self, raw: Mapping[str, Any]) -> Reply:
         """Try the summary and the cover. Accepting them ends the deck."""
         if self._rejected:
