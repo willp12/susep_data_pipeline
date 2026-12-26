@@ -287,7 +287,9 @@ A SUSEP publica cerca de uma vez por mês, então há duas edições:
   anormal, causa adivinhada, título que diz demais, gráfico congestionado. Pode
   consultar as tabelas para tirar uma dúvida. O autor corrige cada ponto ou
   defende o slide, por até duas rodadas, e o slide que continua recusado não sai.
-  A página de método conta o que a revisão encontrou.
+  Se o conserto de um ponto pequeno piorar um slide, o deck volta para a versão
+  que o revisor tinha aceitado. A página de método diz quantos pontos apareceram
+  e quantos o autor resolveu.
 - **O código desenha os slides** (`src/deck/`): gráficos nativos do PowerPoint,
   editáveis, com todo texto medido antes de ser desenhado. O LibreOffice gera o
   PDF.

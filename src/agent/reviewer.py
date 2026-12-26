@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import base64
 import tempfile
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -55,15 +55,30 @@ class Outcome:
     """What the review did, for the record, the method page and the manifest."""
 
     rounds: list[Review] = field(default_factory=list)
-    answered: bool = False  # whether the author got to settle the findings
+    answered: int = 0  # how many rounds of findings the author got to settle
     dropped: tuple[int, ...] = ()
     queries: list[str] = field(default_factory=list)
     cost_usd: float | None = None
 
     @property
     def findings(self) -> int:
-        """What the first reading found; the next ones mostly follow it up."""
-        return sum(map(len, self.rounds[0].findings().values())) if self.rounds else 0
+        """Every point it raised, in all the readings."""
+        return sum(self._raised())
+
+    def _raised(self) -> list[int]:
+        """New points in each reading: a refusal that stands was counted before."""
+        counts = []
+        refused: Collection[int] = ()
+        for review in self.rounds:
+            counts.append(
+                sum(
+                    finding.severity == "ajuste" or slide not in refused
+                    for slide, found in review.findings().items()
+                    for finding in found
+                )
+            )
+            refused = review.findings("grave").keys()
+        return counts
 
     def in_words(self) -> str:
         """For the method page."""
@@ -73,7 +88,13 @@ class Outcome:
         if not self.findings:
             return f"{read} e não apontou problemas."
         points = "1 ponto" if self.findings == 1 else f"{self.findings} pontos"
-        reply = "corrigiu ou respondeu cada um" if self.answered else "não respondeu"
+        settled = sum(self._raised()[: self.answered])
+        if not settled:
+            reply = "não respondeu"
+        elif settled == self.findings:
+            reply = "corrigiu ou respondeu cada um"
+        else:
+            reply = f"corrigiu ou respondeu {settled}"
         text = f"{read} e levantou {points}. O autor {reply}."
         if out := sum(slide != SUMMARY for slide in self.dropped):
             left_out = "1 página ficou" if out == 1 else f"{out} páginas ficaram"
@@ -153,12 +174,15 @@ async def review_deck(
 
     Without an ``author`` to fix it, the deck is read once. ``corrections`` are
     the errors of earlier editions, as examples. What the reviewer still refuses
-    at the end is dropped. A review that breaks down doesn't stop the edition,
-    but the deck says it had none.
+    at the end is dropped, unless it was a small fix that went wrong: then the
+    deck goes back to what it was. A review that breaks down doesn't stop the
+    edition, but the deck says it had none.
     """
     desk, outcome = _Desk(), Outcome()
     seen: dict[int, Page] = {}
     refused: Collection[int] = ()
+    # The way back to a deck with nothing refused, and the rounds settled in it.
+    safe: tuple[Callable[[], None], int] | None = None
     try:
         options = _options(settings, desk, max_budget_usd, corrections)
         async with AgentSession("reviewer", options) as reviewer:
@@ -176,15 +200,21 @@ async def review_deck(
                 seen = sheets
                 outcome.rounds.append(desk.review)
                 refused = desk.review.findings("grave").keys()
-                findings = desk.review.findings(None if attempt == 1 else "grave")
+                findings = desk.review.findings()
                 _log_round(attempt, asked, findings)
                 if not findings or attempt == _ROUNDS or author is None or author.over:
                     break
+                safe = None if refused else (story.checkpoint(), outcome.answered)
                 await author.tell(_ANSWER.format(findings=write_findings(findings)))
-                outcome.answered = outcome.answered or not author.over
+                outcome.answered += not author.over
     except ClaudeSDKError as error:
         log.error("agent.review.broke", error=str(error))
     outcome.queries = desk.queries
+    if refused and safe:
+        go_back, outcome.answered = safe
+        go_back()
+        log.warning("agent.review.undone", slides=list(refused))
+        return outcome
     outcome.dropped = _drop_refused(story, seen, refused)
     return outcome
 
@@ -234,8 +264,8 @@ _FIRST = "Review this deck. Every slide comes with its image, its text and the q
 _AGAIN = """\
 The author answered. Below are the slides that changed and the ones you refused. Check whether \
 your findings were settled, and whether a change brought a new problem. A reason that the data \
-don't support is not a reason to accept. Queries you have already read aren't repeated. The \
-author says:
+don't support is not a reason to accept. An `ajuste` the author turned down is closed: don't \
+raise it again. Queries you have already read aren't repeated. The author says:
 
 {answer}"""
 

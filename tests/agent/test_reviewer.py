@@ -21,10 +21,15 @@ async def _three_slides(tools: Tools, message: str) -> None:
     await call(tools, "close_deck", closing=closing())
 
 
-async def _fix_the_second(tools: Tools, message: str) -> None:
-    changes = {"title": "O VGBL encolheu {q3[VGBL].cresc:abs pct1} em 12 meses"}
-    await call(tools, "fix_slide", position=2, changes=changes)
+async def _fix_the_second(
+    tools: Tools, message: str, title: str = "O VGBL encolheu {q3[VGBL].cresc:abs pct1} em 12 meses"
+) -> None:
+    await call(tools, "fix_slide", position=2, changes={"title": title})
     await call(tools, "close_deck", closing=closing())
+
+
+async def _reword_the_second(tools: Tools, message: str) -> None:
+    await _fix_the_second(tools, message, "Em 12 meses, o VGBL recuou {q3[VGBL].cresc:abs pct1}")
 
 
 def test_a_good_deck_is_read_once(harness: Harness) -> None:
@@ -91,12 +96,49 @@ def test_an_adjustment_is_raised_only_once(harness: Harness) -> None:
     assert len(harness.entry["titles"]) == 2
 
 
-def test_only_what_is_wrong_goes_back_a_second_time(harness: Harness) -> None:
-    harness.author.turns.append(_fix_the_second)
-    harness.reviewer.turns = [finds({2: finding()}), finds({2: finding("ajuste")})]
+def test_a_small_problem_in_the_fix_goes_back_too(harness: Harness) -> None:
+    harness.author.turns += [_fix_the_second, _reword_the_second]
+    small = finding("ajuste", "o título novo não diz a base")
+    harness.reviewer.turns = [finds({2: finding()}), finds({2: small}), finds({})]
     harness.run()
-    assert len(harness.author.heard) == 2
+
+    assert "- **ajuste, fusão**: o título novo não diz a base" in harness.author.text(3)
+    assert asked(harness.reviewer.text(3)) == [2]
+    entry = harness.entry
+    assert entry["titles"][1] == "Em 12 meses, o VGBL recuou 8,4%"
+    assert (entry["review_findings"], entry["slides_dropped"]) == (2, 0)
+    assert "levantou 2 pontos. O autor corrigiu ou respondeu cada um." in harness.text
+
+
+def test_the_deck_says_what_the_last_reading_left_open(harness: Harness) -> None:
+    harness.author.turns += [_fix_the_second, _reword_the_second]
+    harness.reviewer.turns = [finds({2: finding()}), *[finds({2: finding("ajuste")})] * 2]
+    harness.run()
+    assert len(harness.author.heard) == 3
+    assert harness.entry["titles"][1] == "Em 12 meses, o VGBL recuou 8,4%"
+    assert "levantou 3 pontos. O autor corrigiu ou respondeu 2." in harness.text
+
+
+def test_a_small_fix_that_goes_wrong_is_undone(harness: Harness) -> None:
+    harness.author.turns += [_fix_the_second, _reword_the_second]
+    harness.reviewer.turns = [finds({2: finding(severity)}) for severity in ("grave", "ajuste")]
+    harness.reviewer.turns.append(finds({2: finding()}))
+    harness.run()
+    entry = harness.entry
+    assert entry["titles"][1] == "O VGBL encolheu 8,4% em 12 meses"
+    assert (entry["review_findings"], entry["slides_dropped"]) == (3, 0)
+    assert "O mercado parou de crescer" in harness.text  # and the summary is still there
+    assert "levantou 3 pontos. O autor corrigiu ou respondeu 1." in harness.text
+
+
+def test_a_fix_cut_short_by_the_budget_is_undone_if_it_went_wrong(harness: Harness) -> None:
+    harness.author.turns.append(_fix_the_second)
+    harness.author.fails_at = 2
+    harness.reviewer.turns = [finds({2: finding("ajuste")}), finds({2: finding()})]
+    harness.run()
+    assert harness.entry["titles"][1] == "O VGBL tirou R$ 12,4 bi do mercado"
     assert harness.entry["slides_dropped"] == 0
+    assert "levantou 2 pontos. O autor não respondeu." in harness.text
 
 
 def test_a_fix_goes_out_even_if_nobody_read_it_again(harness: Harness) -> None:
@@ -120,8 +162,10 @@ def test_a_slide_refused_to_the_end_is_left_out(harness: Harness) -> None:
     assert len(harness.author.heard) == 3
     entry = harness.entry
     assert len(entry["titles"]) == 2
-    assert entry["slides_dropped"] == 1
-    assert "1 página ficou de fora." in harness.text
+    assert (entry["review_findings"], entry["slides_dropped"]) == (1, 1)  # one, refused 3 times
+    assert "levantou 1 ponto. O autor corrigiu ou respondeu cada um. 1 página ficou de fora." in (
+        harness.text
+    )
     assert "O que esta edição mostra" in harness.text  # its summary was about three slides
 
 
